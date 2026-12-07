@@ -4,21 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Backstop MR - Catcher Trainer</title>
+<meta name="theme-color" content="#0b1220">
 <style>
-  html, body { margin: 0; height: 100%; background: #1b232c; color: #eef2f6; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
-  #ui { position: fixed; left: 0; right: 0; bottom: 28px; text-align: center; z-index: 2; pointer-events: none; }
-  #enter { pointer-events: auto; font-size: 22px; font-weight: 800; letter-spacing: .5px; padding: 16px 30px; border-radius: 14px; border: 0; background: #e63946; color: #fff; cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
-  #enter:disabled { background: #555; cursor: default; }
-  #msg { margin-top: 10px; font-size: 14px; opacity: .85; }
-  #help { position: fixed; top: 12px; left: 14px; font-size: 13px; opacity: .7; z-index: 2; }
+  html, body { margin: 0; height: 100%; background: #0b1220; color: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; overflow: hidden; }
+  #ui { position: fixed; left: 0; right: 0; bottom: 26px; display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; z-index: 2; pointer-events: none; }
+  #enter { pointer-events: auto; font-size: 1.35rem; font-weight: 800; letter-spacing: .03em; padding: 16px 34px; border: 0; border-radius: 14px; background: #10b981; color: #fff; cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.4); }
+  #enter:disabled { background: #3a4558; cursor: default; }
+  #msg { color: #ffd166; font-size: .9rem; min-height: 1.1em; }
+  #help { position: fixed; top: 12px; left: 14px; font-size: 13px; color: #7a92b8; z-index: 2; }
 </style>
 <script type="importmap">
 { "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
 </script>
+<script>
+window.addEventListener('error', function (e) { var m = document.getElementById('msg'); if (m) m.textContent = 'Error: ' + (e.message || e); });
+</script>
 </head>
 <body>
-<div id="help">Desktop preview: click the menu with the mouse · M = menu · Space = next pitch (On demand)</div>
-<div id="ui"><button id="enter">ENTER MIXED REALITY</button><div id="msg"></div></div>
+<div id="help">Desktop preview: point and click the menu · Space = START / PAUSE · N = next pitch (On demand)</div>
+<div id="ui"><button id="enter" disabled>Checking MR support…</button><div id="msg"></div></div>
 <script type="module">
 import * as THREE from 'three';
 
@@ -198,26 +202,40 @@ function makeFlutter(rand, v0) {
 
 calibrate();
 
-// ---------------------------------------------------------------- settings & stats
+/* ============================== SETTINGS & STATS ============================== */
 const DEFAULTS = {
   dist: 'MLB', level: 'HS', hand: 'R',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
-  aidMitt: true, aidZone: false, aidCatch: false, aidInfo: true,
+  aidZone: false, aidCatch: false, aidInfo: true,
+  theme: 'dark', sound: true, haptics: true, fade: true, countdown: true,
+  panel: null,                       // where you dragged the menu (plate coordinates), or null = default spot
 };
+const SAVE_KEY = 'backstopMR.settings';
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
-  const saved = JSON.parse(localStorage.getItem('backstopMR.settings') || 'null');
-  if (saved) { Object.assign(S, saved); S.pitches = Object.assign({}, DEFAULTS.pitches, saved.pitches || {}); }
+  const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
+  if (saved && typeof saved === 'object') {
+    for (const k of Object.keys(DEFAULTS)) if (k !== 'pitches' && saved[k] !== undefined) S[k] = saved[k];
+    if (saved.pitches) for (const k of Object.keys(DEFAULTS.pitches)) if (typeof saved.pitches[k] === 'boolean') S.pitches[k] = saved.pitches[k];
+    if (!LEVELS[S.level]) S.level = DEFAULTS.level;
+    if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
+    if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
+    if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
+  }
 } catch (e) {}
-function saveSettings() { try { localStorage.setItem('backstopMR.settings', JSON.stringify(S)); } catch (e) {} }
+function saveSettings() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
 
+const LEVEL_KEYS = Object.keys(LEVELS);
 const CATCH_R = { S: 0.10, M: 0.14, L: 0.18 };
 const PACE_SEC = { AUTO5: 5, AUTO8: 8 };
-const stats = { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0 };
-let lastInfo = null;
+const SHORT = { FF: '4-SEAM', SI: 'SINKER', FC: 'CUTTER', SL: 'SLIDER', ST: 'SWEEPER', CU: 'CURVE', CH: 'CHANGE', FS: 'SPLITTER', KN: 'KNUCKLE' };
+const stats = { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0, byType: {} };
+let lastPitch = null;                // { key, mph, plate, result, hand, text }
+const resetStats = () => { Object.assign(stats, { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0, byType: {} }); lastPitch = null; };
+const totalPitches = () => stats.caught + stats.blocked + stats.missed;
 
-// ---------------------------------------------------------------- renderer / scene
+/* ============================== RENDERER / SCENE ============================== */
 const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -227,50 +245,50 @@ renderer.xr.setReferenceSpaceType('local-floor');
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const DESKTOP_BG = new THREE.Color(0x2a3440);
+const DESKTOP_BG = new THREE.Color(0x1b2533);
 scene.background = DESKTOP_BG;
 const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.02, 120);
 camera.position.set(0, 0.95, 0.9);
-camera.lookAt(0, 1.2, -18);
+camera.lookAt(0, 1.05, -18);
 scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2.2));
 const sun = new THREE.DirectionalLight(0xffffff, 2.0);
 sun.position.set(3, 8, 5);
 scene.add(sun);
 
 window.addEventListener('resize', () => {
+  if (renderer.xr.isPresenting) return;
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
   renderer.setSize(window.innerWidth, window.innerHeight);
 });
 
-// Everything on the "field" lives in plate coordinates (see physics notes).
+// Everything lives in plate coordinates (see physics notes); recenter moves this group.
 const field = new THREE.Group();
 scene.add(field);
 
-// ---------------------------------------------------------------- home plate
+/* ============================== HOME PLATE ============================== */
 function makePlate() {
   const w = 8.5 * INCH;
   const shape = new THREE.Shape();           // shape-space y = -field z
   shape.moveTo(0, 0); shape.lineTo(w, w); shape.lineTo(w, 2 * w); shape.lineTo(-w, 2 * w); shape.lineTo(-w, w); shape.closePath();
   const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
-  geo.rotateX(-Math.PI / 2);                  // lies flat, back tip at origin, front edge at z = -17"
+  geo.rotateX(-Math.PI / 2);                  // flat, back tip at origin, front edge at z = -17"
   const g = new THREE.Group();
   const top = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }));
   top.position.y = 0.004;
   const rim = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 }));
-  const k = 1.07; rim.scale.set(k, 0.8, k); rim.position.z = 0.264 * (k - 1);  // keep the rim centred on the plate
+  const k = 1.07; rim.scale.set(k, 0.8, k); rim.position.z = 0.264 * (k - 1);
   g.add(rim, top);
   return g;
 }
 field.add(makePlate());
 
-// ---------------------------------------------------------------- strike zone aid
+/* ============================== TRAINING AIDS ============================== */
 const zoneLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fd1ff, transparent: true, opacity: 0.7 }));
 zoneLine.visible = false;
 field.add(zoneLine);
 function updateZoneAid() {
-  const [zb, zt] = LEVELS[S.level].zone;
-  const hx = 8.5 * INCH;
+  const [zb, zt] = LEVELS[S.level].zone, hx = 8.5 * INCH;
   zoneLine.geometry.setFromPoints([
     new THREE.Vector3(-hx, zb, PLATE_FRONT_Z), new THREE.Vector3(hx, zb, PLATE_FRONT_Z),
     new THREE.Vector3(hx, zt, PLATE_FRONT_Z), new THREE.Vector3(-hx, zt, PLATE_FRONT_Z),
@@ -278,14 +296,13 @@ function updateZoneAid() {
   zoneLine.visible = S.aidZone;
 }
 
-// ---------------------------------------------------------------- baseball
+/* ============================== BASEBALL ============================== */
 function makeBallTexture() {
-  const c = document.createElement('canvas');
-  c.width = 256; c.height = 128;
+  const c = document.createElement('canvas'); c.width = 256; c.height = 128;
   const x = c.getContext('2d');
   x.fillStyle = '#f7f5ef'; x.fillRect(0, 0, 256, 128);
   x.strokeStyle = '#c8102e'; x.lineWidth = 4;
-  for (const off of [0, Math.PI]) {           // two seam lobes, like a tennis-ball curve
+  for (const off of [0, Math.PI]) {
     x.beginPath();
     for (let i = 0; i <= 256; i++) {
       const py = 64 + 34 * Math.sin(2 * (i / 256) * Math.PI * 2 + off) * (off ? 1 : -1) * 0.9;
@@ -293,22 +310,18 @@ function makeBallTexture() {
     }
     x.stroke();
   }
-  const t = new THREE.CanvasTexture(c);
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
 }
-const ballTex = makeBallTexture();
-const ballMat = new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.6, emissive: 0x333333 });
-const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 16), ballMat);
+const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 16),
+  new THREE.MeshStandardMaterial({ map: makeBallTexture(), roughness: 0.6, emissive: 0x333333 }));
 ballMesh.visible = false;
 field.add(ballMesh);
 
-// ---------------------------------------------------------------- pitcher
+/* ============================== PITCHER ============================== */
 function buildPitcher() {
   const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
   const jersey = M(0xf4f4f4), pants = M(0xcfd3d8), navy = M(0x1d2b4f), skin = M(0xc98f6b), gloveM = M(0x6b3b1c), shoe = M(0x161616);
-  const root = new THREE.Group();
-  const J = {};
+  const root = new THREE.Group(), J = {};
   const grp = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
   const limb = (parent, len, r, mat) => {
     const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 10), mat);
@@ -324,19 +337,16 @@ function buildPitcher() {
   const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skin); head.position.y = 0.1; J.head.add(head);
   const cap = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), navy); cap.position.y = 0.12; J.head.add(cap);
   const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.012, 16), navy); brim.position.set(0, 0.125, 0.085); brim.scale.set(1, 1, 0.75); J.head.add(brim);
-  // throwing arm (right for RHP; mirrored for LHP)
   J.shR = grp(J.spine, -0.21, 0.47, 0); limb(J.shR, 0.30, 0.055, jersey);
   J.elR = grp(J.shR, 0, -0.30, 0); limb(J.elR, 0.27, 0.045, skin);
   J.hR = grp(J.elR, 0, -0.28, 0);
   J.hR.add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), skin));
   const handBall = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
   handBall.position.set(0, -0.05, 0.02); J.hR.add(handBall);
-  // glove arm
   J.shL = grp(J.spine, 0.21, 0.47, 0); limb(J.shL, 0.30, 0.055, jersey);
   J.elL = grp(J.shL, 0, -0.30, 0); limb(J.elL, 0.27, 0.045, skin);
   J.hL = grp(J.elL, 0, -0.28, 0);
   const glove = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.18, 0.08), gloveM); glove.position.y = -0.06; J.hL.add(glove);
-  // legs
   for (const side of ['R', 'L']) {
     const x = side === 'R' ? -0.1 : 0.1;
     const hip = J['hip' + side] = grp(J.pelvis, x, -0.05, 0); limb(hip, 0.45, 0.075, pants);
@@ -346,7 +356,7 @@ function buildPitcher() {
   return { root, J, handBall };
 }
 
-// Keyframes for a right-hander (the whole rig is mirrored for lefties). Times in seconds.
+// Keyframes for a right-hander (mirrored for lefties). Times in seconds.
 const POSE_SET = { rz: 0, py: 0.98, pry: -1.25, sx: 0.05, sy: 0.2, rsx: -0.5, rsz: 0.35, rex: -1.7, rez: 0, lsx: -0.5, lsz: -0.35, lex: -1.7, lhx: 0, lhz: 0, lkx: 0, rhx: 0, rkx: 0 };
 const KEYS = [
   [0.00, POSE_SET],
@@ -366,7 +376,7 @@ function poseAt(t) {
     const [t0, a] = KEYS[i], [t1, b] = KEYS[i + 1];
     if (t <= t1) {
       let f = (t - t0) / (t1 - t0);
-      if (t0 !== 1.30) f = f * f * (3 - 2 * f); // whip phase stays linear
+      if (t0 !== 1.30) f = f * f * (3 - 2 * f);   // the arm whip stays linear
       for (const k in a) _pose[k] = a[k] + (b[k] - a[k]) * f;
       return _pose;
     }
@@ -376,199 +386,63 @@ function poseAt(t) {
 function applyPose(rig, P) {
   const J = rig.J;
   rig.root.position.z = P.rz;
-  J.pelvis.position.y = P.py;
-  J.pelvis.rotation.y = P.pry;
+  J.pelvis.position.y = P.py; J.pelvis.rotation.y = P.pry;
   J.spine.rotation.set(P.sx, P.sy, 0);
-  J.shR.rotation.set(P.rsx, 0, P.rsz);
-  J.elR.rotation.set(P.rex, 0, P.rez);
-  J.shL.rotation.set(P.lsx, 0, P.lsz);
-  J.elL.rotation.set(P.lex, 0, 0);
-  J.hipL.rotation.set(P.lhx, 0, P.lhz);
-  J.knL.rotation.set(P.lkx, 0, 0);
-  J.hipR.rotation.set(P.rhx, 0, 0);
-  J.knR.rotation.set(P.rkx, 0, 0);
+  J.shR.rotation.set(P.rsx, 0, P.rsz); J.elR.rotation.set(P.rex, 0, P.rez);
+  J.shL.rotation.set(P.lsx, 0, P.lsz); J.elL.rotation.set(P.lex, 0, 0);
+  J.hipL.rotation.set(P.lhx, 0, P.lhz); J.knL.rotation.set(P.lkx, 0, 0);
+  J.hipR.rotation.set(P.rhx, 0, 0); J.knR.rotation.set(P.rkx, 0, 0);
 }
-
 const rig = buildPitcher();
 const pitcher = new THREE.Group();
 pitcher.add(rig.root);
 field.add(pitcher);
-
-// Where is the throwing hand at the release keyframe (unscaled rig, right-hander)?
 const HAND_AT_RELEASE = (() => {
   applyPose(rig, poseAt(T_RELEASE));
   rig.root.updateMatrixWorld(true);
-  const v = new THREE.Vector3();
-  rig.J.hR.getWorldPosition(v); // pitcher group is still identity here
+  const v = new THREE.Vector3(); rig.J.hR.getWorldPosition(v);
   applyPose(rig, POSE_SET);
   return v;
 })();
 
-// Scale/mirror/place the pitcher so his hand is exactly at the physics release point.
-function placePitcher(hand, rel) {
-  const s = rel[1] / HAND_AT_RELEASE.y;
-  const sx = hand === 'R' ? s : -s;
-  pitcher.scale.set(sx, s, s);
-  pitcher.position.set(rel[0] - sx * HAND_AT_RELEASE.x, 0, rel[2] - s * HAND_AT_RELEASE.z);
-  hud.position.set(pitcher.position.x, s * 1.85 + 0.75, pitcher.position.z - 0.5);
+/* ============================== CANVAS HELPERS ============================== */
+function rrPath(c, x, y, w, h, r) {
+  c.beginPath();
+  c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+  c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
 
-// ---------------------------------------------------------------- text helpers
-function rrect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
-}
-
-// HUD floating above the pitcher
+/* ---------- HUD above the pitcher (countdown, results, pitch info) ---------- */
 const hudCanvas = document.createElement('canvas'); hudCanvas.width = 1024; hudCanvas.height = 300;
 const hudCtx = hudCanvas.getContext('2d');
 const hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace;
 const hud = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6 * 300 / 1024), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthWrite: false }));
 field.add(hud);
-function drawHud(line1, line2, color) {
+function drawHud(line1, line2, color, big) {
   const c = hudCtx;
   c.clearRect(0, 0, 1024, 300);
   if (line1) {
-    c.fillStyle = 'rgba(10,14,20,0.55)'; rrect(c, 12, 12, 1000, 276, 40); c.fill();
+    c.fillStyle = 'rgba(10,18,34,0.62)'; rrPath(c, 12, 12, 1000, 276, 40); c.fill();
+    c.strokeStyle = 'rgba(76,201,240,0.6)'; c.lineWidth = 5; rrPath(c, 12, 12, 1000, 276, 40); c.stroke();
     c.textAlign = 'center'; c.textBaseline = 'middle';
-    const fit = (text, size) => { do { c.font = `bold ${size}px system-ui, sans-serif`; size -= 4; } while (c.measureText(text).width > 950 && size > 20); };
-    c.fillStyle = color || '#ffffff'; fit(line1, 112); c.fillText(line1, 512, line2 ? 100 : 150);
-    if (line2) { c.fillStyle = '#e8eef5'; fit(line2, 64); c.fillText(line2, 512, 222); }
+    const fit = (text, size) => { do { c.font = `800 ${size}px system-ui, sans-serif`; size -= 4; } while (c.measureText(text).width > 950 && size > 20); };
+    c.fillStyle = color || '#ffffff'; fit(line1, big ? 200 : 112); c.fillText(line1, 512, line2 ? 100 : 156);
+    if (line2) { c.fillStyle = '#dbe6f3'; fit(line2, 62); c.fillText(line2, 512, 222); }
   }
   hudTex.needsUpdate = true;
 }
 
-// ---------------------------------------------------------------- VR menu panel
-const PW = 1024, PH = 1500;
-const panelCanvas = document.createElement('canvas'); panelCanvas.width = PW; panelCanvas.height = PH;
-const pctx = panelCanvas.getContext('2d');
-const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
-const PANEL_W = 0.62, PANEL_H = PANEL_W * PH / PW;
-const panel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
-scene.add(panel);
-const cursor = new THREE.Mesh(new THREE.CircleGeometry(0.006, 16), new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false }));
-cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
-let buttons = [];
-
-// Small floating MENU button used while pitching
-const mbCanvas = document.createElement('canvas'); mbCanvas.width = 256; mbCanvas.height = 110;
-(() => {
-  const c = mbCanvas.getContext('2d');
-  c.fillStyle = 'rgba(20,26,34,0.85)'; rrect(c, 4, 4, 248, 102, 26); c.fill();
-  c.strokeStyle = '#e63946'; c.lineWidth = 6; rrect(c, 4, 4, 248, 102, 26); c.stroke();
-  c.fillStyle = '#fff'; c.font = 'bold 54px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('MENU', 128, 58);
-})();
-const mbTex = new THREE.CanvasTexture(mbCanvas); mbTex.colorSpace = THREE.SRGBColorSpace;
-const menuButton = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16 * 110 / 256), new THREE.MeshBasicMaterial({ map: mbTex, transparent: true }));
-menuButton.position.set(0.75, 0.3, 0.45);
-menuButton.rotation.set(-0.5, -0.5, 0, 'YXZ');
-menuButton.visible = false;
-field.add(menuButton);
-
-function drawPanel() {
-  const c = pctx;
-  buttons = [];
-  c.clearRect(0, 0, PW, PH);
-  c.fillStyle = 'rgba(16,21,28,0.94)'; rrect(c, 0, 0, PW, PH, 40); c.fill();
-  c.strokeStyle = '#e63946'; c.lineWidth = 6; rrect(c, 3, 3, PW - 6, PH - 6, 38); c.stroke();
-  c.textBaseline = 'middle';
-  c.fillStyle = '#ffffff'; c.font = 'bold 60px system-ui, sans-serif'; c.textAlign = 'left';
-  c.fillText('BACKSTOP', 40, 66);
-  c.fillStyle = '#e63946'; c.fillText('MR', 40 + c.measureText('BACKSTOP ').width, 66);
-  c.fillStyle = '#9fb0c2'; c.font = '28px system-ui, sans-serif'; c.textAlign = 'right';
-  c.fillText('catcher receiving trainer', PW - 40, 70);
-
-  const label = (y, text) => { c.fillStyle = '#9fb0c2'; c.font = 'bold 26px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText(text, 40, y); };
-  const button = (x, y, w, h, text, active, onClick, sub) => {
-    buttons.push({ x, y, w, h, onClick });
-    c.fillStyle = active ? '#e63946' : '#2a3542'; rrect(c, x, y, w, h, 16); c.fill();
-    c.fillStyle = active ? '#ffffff' : '#dbe4ee'; c.textAlign = 'center';
-    if (sub) {
-      c.font = 'bold 30px system-ui, sans-serif'; c.fillText(text, x + w / 2, y + h / 2 - 14);
-      c.font = '24px system-ui, sans-serif'; c.fillStyle = active ? '#ffe3e6' : '#8fa2b6'; c.fillText(sub, x + w / 2, y + h / 2 + 20);
-    } else {
-      c.font = 'bold 30px system-ui, sans-serif'; c.fillText(text, x + w / 2, y + h / 2 + 1);
-    }
-  };
-  const row = (y, h, items, gap = 14) => {
-    const w = (PW - 80 - gap * (items.length - 1)) / items.length;
-    items.forEach((it, i) => button(40 + i * (w + gap), y, w, h, it[0], it[1], it[2], it[3]));
-  };
-  const set = (k, v) => () => { S[k] = v; saveSettings(); onSettingsChanged(); };
-
-  label(140, 'PLATE DISTANCE');
-  row(162, 70, Object.keys(DISTANCES).map(k => [DISTANCES[k].label, S.dist === k, set('dist', k)]));
-
-  label(272, 'PITCHER LEVEL  (typical fastball velocity)');
-  row(294, 86, Object.keys(LEVELS).map(k => [k === 'HS' ? 'HS' : LEVELS[k].label, S.level === k, set('level', k), LEVELS[k].fb + ' mph']), 10);
-
-  label(420, 'PITCHER');
-  row(442, 70, [['Right-handed', S.hand === 'R', set('hand', 'R')], ['Left-handed', S.hand === 'L', set('hand', 'L')], ['Mix both', S.hand === 'MIX', set('hand', 'MIX')]]);
-
-  label(552, 'PITCH TYPES  (tap to toggle)');
-  const keys = Object.keys(PITCHES);
-  const tog = (k) => () => {
-    S.pitches[k] = !S.pitches[k];
-    if (!keys.some(q => S.pitches[q])) S.pitches.FF = true;
-    saveSettings(); drawPanel();
-  };
-  const allOn = keys.every(k => S.pitches[k]);
-  const allBtn = ['ALL', allOn, () => { const v = !allOn; keys.forEach(k => S.pitches[k] = v); if (!v) S.pitches.FF = true; saveSettings(); drawPanel(); }];
-  const names = { FF: '4-Seam', SI: 'Sinker', FC: 'Cutter', SL: 'Slider', ST: 'Sweeper', CU: 'Curve', CH: 'Change', FS: 'Splitter', KN: 'Knuckle' };
-  const items = keys.map(k => [names[k], !!S.pitches[k], tog(k)]).concat([allBtn]);
-  row(574, 70, items.slice(0, 5), 10);
-  row(654, 70, items.slice(5, 10), 10);
-
-  label(764, 'LOCATION');
-  row(786, 70, [['Strikes only', S.loc === 'STRIKES', set('loc', 'STRIKES')], ['Game mix', S.loc === 'MIXED', set('loc', 'MIXED')], ['Blocking drill', S.loc === 'BLOCK', set('loc', 'BLOCK')]]);
-
-  label(896, 'PACE');
-  row(918, 70, [['Every 5 s', S.pace === 'AUTO5', set('pace', 'AUTO5')], ['Every 8 s', S.pace === 'AUTO8', set('pace', 'AUTO8')], ['On demand', S.pace === 'DEMAND', set('pace', 'DEMAND')]]);
-
-  const half = (PW - 80 - 30) / 2, bw = (half - 20) / 3;
-  label(1028, 'MITT HAND'); c.fillText('CATCH SIZE', 40 + half + 30, 1028);
-  [['Left', 'L'], ['Right', 'R'], ['Either', 'ANY']].forEach((it, i) => button(40 + i * (bw + 10), 1050, bw, 70, it[0], S.mitt === it[1], set('mitt', it[1])));
-  [['Small', 'S'], ['Medium', 'M'], ['Large', 'L']].forEach((it, i) => button(40 + half + 30 + i * (bw + 10), 1050, bw, 70, it[0], S.catchSize === it[1], set('catchSize', it[1])));
-
-  label(1160, 'TRAINING AIDS');
-  const flip = (k) => () => { S[k] = !S[k]; saveSettings(); onSettingsChanged(); };
-  row(1182, 70, [['Virtual mitt', S.aidMitt, flip('aidMitt')], ['Strike zone', S.aidZone, flip('aidZone')], ['Catch zone', S.aidCatch, flip('aidCatch')], ['Pitch info', S.aidInfo, flip('aidInfo')]]);
-
-  // action buttons
-  const aw = (PW - 80 - 28) / 3;
-  buttons.push({ x: 40, y: 1290, w: aw * 1.4, h: 86, onClick: startPlay });
-  c.fillStyle = '#2ec27e'; rrect(c, 40, 1290, aw * 1.4, 86, 18); c.fill();
-  c.fillStyle = '#fff'; c.font = 'bold 40px system-ui, sans-serif'; c.textAlign = 'center';
-  c.fillText(game.started ? 'RESUME' : 'START', 40 + aw * 0.7, 1335);
-  const bx2 = 40 + aw * 1.4 + 14, bw2 = (PW - 40 - bx2 - 14) / 2;
-  button(bx2, 1290, bw2, 86, 'Recenter', false, () => { game.recenterIn = 1; }, 'plate in front');
-  button(bx2 + bw2 + 14, 1290, bw2, 86, 'Reset', false, () => { Object.assign(stats, { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0 }); lastInfo = null; drawPanel(); }, 'stats');
-
-  const total = stats.caught + stats.blocked + stats.missed;
-  const pct = total ? Math.round(100 * (stats.caught + stats.blocked) / total) : 0;
-  c.textAlign = 'left'; c.fillStyle = '#ffffff'; c.font = 'bold 28px system-ui, sans-serif';
-  const fitP = (t, size, bold) => { do { c.font = `${bold ? 'bold ' : ''}${size}px system-ui, sans-serif`; size -= 2; } while (c.measureText(t).width > PW - 80 && size > 14); };
-  const statLine = `Caught ${stats.caught}  ·  Blocked/picked ${stats.blocked}  ·  Missed ${stats.missed}  ·  ${pct}%  ·  Streak ${stats.streak} (best ${stats.best})`;
-  fitP(statLine, 28, true);
-  c.fillText(statLine, 40, 1418);
-  c.fillStyle = '#9fb0c2';
-  const foot = lastInfo ? 'Last: ' + lastInfo : 'Face where you want the pitcher, then Recenter. Any face button (A/B/X/Y) = menu.';
-  fitP(foot, 25, false);
-  c.fillText(foot, 40, 1462);
-  panelTex.needsUpdate = true;
+function placePitcher(hand, rel) {             // scale / mirror / place him so his hand is on the release point
+  const s = rel[1] / HAND_AT_RELEASE.y, sx = hand === 'R' ? s : -s;
+  pitcher.scale.set(sx, s, s);
+  pitcher.position.set(rel[0] - sx * HAND_AT_RELEASE.x, 0, rel[2] - s * HAND_AT_RELEASE.z);
+  hud.position.set(pitcher.position.x, s * 1.85 + 0.75, pitcher.position.z - 0.5);
 }
 
-function onSettingsChanged() {
-  updateZoneAid();
-  if (game.phase !== 'windup') idlePitcher();
-  drawPanel();
-}
-
-// ---------------------------------------------------------------- audio
+/* ============================== AUDIO & HAPTICS ============================== */
 let actx = null, noiseBuf = null;
 function initAudio() {
-  if (actx) { actx.resume && actx.resume(); return; }
+  if (actx) { if (actx.state === 'suspended') actx.resume(); return; }
   try {
     actx = new (window.AudioContext || window.webkitAudioContext)();
     noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.4, actx.sampleRate);
@@ -577,71 +451,451 @@ function initAudio() {
   } catch (e) { actx = null; }
 }
 function noise(dur, type, freq, q, gain) {
-  if (!actx) return;
+  if (!actx || !S.sound) return;
   const t = actx.currentTime, src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
   src.buffer = noiseBuf; f.type = type; f.frequency.value = freq; f.Q.value = q;
   g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
   src.connect(f); f.connect(g); g.connect(actx.destination); src.start(t); src.stop(t + dur + 0.02);
 }
-function tone(freq, dur, gain) {
-  if (!actx) return;
-  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
-  o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.5, t + dur);
-  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+function tone(f0, f1, dur, gain, at = 0, type = 'sine') {
+  if (!actx || !S.sound) return;
+  const t = actx.currentTime + at, o = actx.createOscillator(), g = actx.createGain();
+  o.type = type; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(gain, t + 0.008); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
   o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
 }
-const sndPop = () => { noise(0.07, 'bandpass', 1700, 0.9, 1.4); tone(140, 0.09, 0.8); };
-const sndMiss = () => { noise(0.18, 'lowpass', 350, 0.7, 0.5); };
-const sndBounce = () => { noise(0.05, 'bandpass', 700, 1.2, 0.5); };
-const sndRelease = () => { noise(0.12, 'highpass', 2500, 0.5, 0.08); };
-
-// ---------------------------------------------------------------- virtual catcher's mitt
-// Local frame: origin = pocket / catch point, +Y = finger direction, +Z = pocket facing the ball.
-// Built as a left-hand mitt (thumb on -X); mirrored with scale.x = -1 for a right-hand mitt.
-function buildMitt() {
-  const g = new THREE.Group();
-  const leather = new THREE.MeshStandardMaterial({ color: 0x8a4a1c, roughness: 0.7 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2b170a, roughness: 0.8 });
-  const pocketM = new THREE.MeshStandardMaterial({ color: 0x5c2c0e, roughness: 0.9 });
-  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.13, 28, 18), leather);
-  pad.scale.set(1, 1.08, 0.42); pad.position.set(0, 0.03, -0.035); g.add(pad);
-  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.017, 8, 40), dark);
-  rim.scale.set(1, 1.08, 1); rim.position.set(0, 0.03, -0.035); g.add(rim);
-  const pocket = new THREE.Mesh(new THREE.CircleGeometry(0.07, 28), pocketM);
-  pocket.position.set(0, 0.02, 0.021); g.add(pocket);
-  const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), leather);
-  thumb.scale.set(0.75, 1.5, 0.7); thumb.position.set(-0.115, -0.01, -0.025); thumb.rotation.z = -0.35; g.add(thumb);
-  for (let i = 0; i < 7; i++) {                      // laces across the top of the mitt
-    const a = 0.5 + i * 0.35;
-    const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), dark);
-    l.position.set(Math.cos(a) * 0.13, 0.03 + Math.sin(a) * 0.14, -0.02); l.rotation.z = a; g.add(l);
-  }
-  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.05), dark);
-  strap.position.set(0, -0.12, -0.05); g.add(strap);
-  g.visible = false;
-  return g;
+const sndPop = () => { noise(0.07, 'bandpass', 1700, 0.9, 1.4); tone(140, 70, 0.09, 0.8); };
+const sndMiss = () => noise(0.18, 'lowpass', 350, 0.7, 0.5);
+const sndBounce = () => noise(0.05, 'bandpass', 700, 1.2, 0.5);
+const sndRelease = () => noise(0.12, 'highpass', 2500, 0.5, 0.08);
+function uiSound(kind) {
+  if (kind === 'click') tone(1300, 900, 0.05, 0.12);
+  else if (kind === 'toggle') tone(900, 1200, 0.06, 0.12);
+  else if (kind === 'start') { tone(520, 780, 0.1, 0.12); tone(780, 1040, 0.14, 0.12, 0.1); }
+  else if (kind === 'stop') tone(780, 520, 0.12, 0.12);
+  else if (kind === 'tick') tone(880, 880, 0.09, 0.12);
+  else if (kind === 'go') tone(1320, 1320, 0.3, 0.12);
+}
+function buzz(o, strength, ms) {
+  if (!S.haptics || !o || !o.source) return;
+  try {
+    const gp = o.source.gamepad;
+    const act = gp && ((gp.hapticActuators && gp.hapticActuators[0]) || gp.vibrationActuator);
+    if (!act) return;
+    if (act.pulse) act.pulse(strength, ms);
+    else if (act.playEffect) act.playEffect('dual-rumble', { duration: ms, strongMagnitude: strength, weakMagnitude: strength });
+  } catch (e) {}
 }
 
-// ---------------------------------------------------------------- inputs (controllers + hands)
+/* ============================== MENU PANEL ============================== */
+const THEMES = {
+  dark:  { text: '#ffffff', sub: '#9fb3d1', dim: '#647999', accent: '#4cc9f0', hoverText: '#0b1220', barOff: '#2a3a58', press: '#153b59', gold: '#ffd166', green: '#6ee7b7' },
+  light: { text: '#111d35', sub: '#42577a', dim: '#6b7f9e', accent: '#0b78b8', hoverText: '#ffffff', barOff: '#b0c2dc', press: '#8cb0d6', gold: '#9a5b00', green: '#059669' },
+};
+let T = THEMES[S.theme] || THEMES.dark;
+const CW = 1024, CH = 860, RS = 1.5;            // logical canvas size, drawn at 1.5x for sharp text in the headset
+const canvas = document.createElement('canvas'); canvas.width = CW * RS; canvas.height = CH * RS;
+const ctx = canvas.getContext('2d');
+const panelTex = new THREE.CanvasTexture(canvas);
+panelTex.colorSpace = THREE.SRGBColorSpace; panelTex.anisotropy = 4;
+const PANEL_W = 0.95, PANEL_H = PANEL_W * CH / CW;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H),
+  new THREE.MeshBasicMaterial({ map: panelTex, transparent: true, side: THREE.DoubleSide, toneMapped: false }));
+panel.rotation.order = 'YXZ';
+field.add(panel);
+
+const ui = { page: 'main', hovered: null, pressId: null, dragging: false, hot: false, fadeA: 1 };
+
+function drawGlassSurface(x, y, w, h, r, topCol, botCol, borderCol, rimAlpha = 0.16) {
+  ctx.save();
+  const g = ctx.createLinearGradient(0, y, 0, y + h);
+  g.addColorStop(0, topCol); g.addColorStop(1, botCol);
+  ctx.fillStyle = g; rrPath(ctx, x, y, w, h, r); ctx.fill();
+  if (borderCol) { ctx.strokeStyle = borderCol; ctx.lineWidth = 2; rrPath(ctx, x, y, w, h, r); ctx.stroke(); }
+  if (rimAlpha > 0) {
+    ctx.save(); rrPath(ctx, x + 1, y + 1, w - 2, h - 2, Math.max(4, r - 1)); ctx.clip();
+    ctx.strokeStyle = `rgba(255,255,255,${rimAlpha})`; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.moveTo(x + r * 0.5, y + 1.5); ctx.lineTo(x + w - r * 0.5, y + 1.5); ctx.stroke();
+    ctx.restore();
+  }
+  ctx.restore();
+}
+const isDark = () => S.theme === 'dark';
+function card(x, y, w, h, r = 20, hi = false) {
+  const d = isDark();
+  drawGlassSurface(x, y, w, h, r,
+    d ? (hi ? 'rgba(34,54,90,0.88)' : 'rgba(22,36,64,0.84)') : (hi ? 'rgba(235,244,255,0.96)' : 'rgba(216,230,248,0.92)'),
+    d ? (hi ? 'rgba(20,34,60,0.92)' : 'rgba(14,24,45,0.88)') : (hi ? 'rgba(216,230,248,0.96)' : 'rgba(198,216,240,0.94)'),
+    d ? (hi ? 'rgba(76,201,240,0.45)' : 'rgba(255,255,255,0.11)') : (hi ? 'rgba(11,120,184,0.5)' : 'rgba(15,30,60,0.14)'),
+    d ? 0.16 : 0.45);
+}
+function fitFont(text, weight, size, maxW, family = 'system-ui, sans-serif') {
+  do { ctx.font = `${weight} ${size}px ${family}`; size -= 1; } while (ctx.measureText(text).width > maxW && size > 12);
+}
+function drawUiIcon(kind, cx, cy, sz, col) {
+  ctx.save(); ctx.translate(cx, cy); const s = sz / 24; ctx.scale(s, s);
+  ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  if (kind === 'gear') {
+    ctx.beginPath(); ctx.arc(0, 0, 5.2, 0, Math.PI * 2); ctx.stroke();
+    for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 7.2, Math.sin(a) * 7.2); ctx.lineTo(Math.cos(a) * 10.2, Math.sin(a) * 10.2); ctx.stroke(); }
+  } else if (kind === 'reset') {
+    ctx.beginPath(); ctx.arc(0, 0, 8.5, -Math.PI * 0.75, Math.PI * 0.85); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-7.5, -3); ctx.lineTo(-4.5, -8.5); ctx.lineTo(-0.5, -4); ctx.stroke();
+  } else if (kind === 'home') {
+    ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(0, -8.5); ctx.lineTo(9, 0); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-6.5, -1.5); ctx.lineTo(-6.5, 8.5); ctx.lineTo(6.5, 8.5); ctx.lineTo(6.5, -1.5); ctx.stroke();
+  } else if (kind === 'recenter') {
+    ctx.beginPath(); ctx.arc(0, 0, 7, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-10.5, 0); ctx.lineTo(-4.5, 0); ctx.moveTo(4.5, 0); ctx.lineTo(10.5, 0);
+    ctx.moveTo(0, -10.5); ctx.lineTo(0, -4.5); ctx.moveTo(0, 4.5); ctx.lineTo(0, 10.5); ctx.stroke();
+  } else if (kind === 'trophy') {
+    ctx.beginPath(); ctx.moveTo(-6, -8); ctx.lineTo(6, -8); ctx.lineTo(4.5, 1); ctx.quadraticCurveTo(0, 5, -4.5, 1); ctx.closePath(); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, 4); ctx.lineTo(0, 9); ctx.moveTo(-4.5, 9); ctx.lineTo(4.5, 9); ctx.stroke();
+  } else if (kind === 'bolt') {
+    ctx.beginPath(); ctx.moveTo(2, -9); ctx.lineTo(-5, 1); ctx.lineTo(0.5, 1); ctx.lineTo(-2, 9); ctx.lineTo(5, -1); ctx.lineTo(-0.5, -1); ctx.closePath(); ctx.fill();
+  } else if (kind === 'check') {
+    ctx.beginPath(); ctx.moveTo(-7.5, 0.5); ctx.lineTo(-2, 6); ctx.lineTo(8, -5.5); ctx.stroke();
+  } else if (kind === 'ball') {
+    ctx.beginPath(); ctx.arc(0, 0, 9, 0, Math.PI * 2); ctx.stroke();
+    ctx.beginPath(); ctx.arc(-13, 0, 9, -0.75, 0.75); ctx.stroke();
+    ctx.beginPath(); ctx.arc(13, 0, 9, Math.PI - 0.75, Math.PI + 0.75); ctx.stroke();
+  }
+  ctx.restore();
+}
+function drawLogo(cx, cy, k) {                     // the Backstop mark: a baseball
+  ctx.save(); ctx.translate(cx, cy); ctx.scale(k, k);
+  ctx.fillStyle = '#f7f5ef'; ctx.beginPath(); ctx.arc(0, 0, 15, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = 'rgba(15,30,60,0.35)'; ctx.lineWidth = 1.5; ctx.stroke();
+  ctx.strokeStyle = '#e63946'; ctx.lineWidth = 2.6; ctx.lineCap = 'round';
+  ctx.beginPath(); ctx.arc(-21, 0, 14, -0.72, 0.72); ctx.stroke();
+  ctx.beginPath(); ctx.arc(21, 0, 14, Math.PI - 0.72, Math.PI + 0.72); ctx.stroke();
+  ctx.restore();
+}
+
+/* ---------- buttons ---------- */
+const buttons = [];
+const onPage = (p) => () => ui.page === p;
+const rowBtns = (y, h, items) => {               // items: [id, label, selFn]; spread across the control column (x 215..984)
+  const gap = 12, w = (769 - gap * (items.length - 1)) / items.length;
+  items.forEach(([id, label, sel], i) => buttons.push({ id, x: 215 + i * (w + gap), y, w, h, label, sel, show: onPage('main') }));
+};
+const setter = (k, v) => () => S[k] === v;
+// main page
+buttons.push({ id: 'opensettings', x: 806, y: 8, w: 190, h: 44, label: 'SETTINGS', icon: 'gear', show: onPage('main') });
+buttons.push({ id: 'reset',    x: 40,  y: 214, w: 200, h: 92, label: 'RESET', icon: 'reset', show: onPage('main') });
+buttons.push({ id: 'toggle',   x: 256, y: 214, w: 512, h: 92, label: '', hero: true, show: onPage('main') });
+buttons.push({ id: 'recenter', x: 784, y: 214, w: 200, h: 92, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
+rowBtns(322, 62, Object.keys(DISTANCES).map(k => ['dist_' + k, k === 'MLB' ? "MLB  60' 6\"" : "LITTLE LEAGUE  46'", setter('dist', k)]));
+buttons.push({ id: 'lvprev', x: 215, y: 400, w: 80, h: 62, label: '◀', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) <= 0 });
+buttons.push({ id: 'lvnext', x: 904, y: 400, w: 80, h: 62, label: '▶', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) >= LEVEL_KEYS.length - 1 });
+rowBtns(478, 62, [['hand_R', 'RIGHT', setter('hand', 'R')], ['hand_L', 'LEFT', setter('hand', 'L')], ['hand_MIX', 'MIX BOTH', setter('hand', 'MIX')]]);
+buttons.push({ id: 'openpitches', x: 215, y: 556, w: 769, h: 62, label: () => pitchSummary(), icon: 'ball', show: onPage('main') });
+rowBtns(634, 62, [['loc_STRIKES', 'STRIKES ONLY', setter('loc', 'STRIKES')], ['loc_MIXED', 'GAME MIX', setter('loc', 'MIXED')], ['loc_BLOCK', 'BLOCKING DRILL', setter('loc', 'BLOCK')]]);
+rowBtns(712, 62, [['pace_AUTO5', 'EVERY 5 S', setter('pace', 'AUTO5')], ['pace_AUTO8', 'EVERY 8 S', setter('pace', 'AUTO8')], ['pace_DEMAND', 'ON DEMAND', setter('pace', 'DEMAND')]]);
+buttons.push({ id: 'menuhome', x: 40, y: 790, w: 300, h: 52, label: 'MENU HOME', icon: 'home', show: onPage('main') });
+
+// settings page: one row per setting, the value button cycles it
+const onoff = (k) => () => S[k] ? 'ON' : 'OFF';
+const cycle = (k, vals) => () => { S[k] = vals[(vals.indexOf(S[k]) + 1) % vals.length]; };
+const flip = (k) => () => { S[k] = !S[k]; };
+const SETROWS = [
+  { id: 'set_mitt',      title: 'MITT HAND',          sub: 'only this hand can catch the ball',           val: () => ({ L: 'LEFT', R: 'RIGHT', ANY: 'EITHER' })[S.mitt], act: cycle('mitt', ['L', 'R', 'ANY']) },
+  { id: 'set_size',      title: 'CATCH SIZE',         sub: 'catch area around your palm or controller',   val: () => ({ S: 'SMALL  10 cm', M: 'MEDIUM  14 cm', L: 'LARGE  18 cm' })[S.catchSize], act: cycle('catchSize', ['S', 'M', 'L']) },
+  { id: 'set_zone',      title: 'STRIKE ZONE',        sub: 'outline at the front of the plate',           val: onoff('aidZone'), act: flip('aidZone') },
+  { id: 'set_czone',     title: 'CATCH ZONE',         sub: 'show your catch area as a faint sphere',      val: onoff('aidCatch'), act: flip('aidCatch') },
+  { id: 'set_info',      title: 'PITCH INFO',         sub: 'speed and break above the pitcher',           val: onoff('aidInfo'), act: flip('aidInfo') },
+  { id: 'set_theme',     title: 'THEME',              sub: 'dark or light menu',                          val: () => S.theme.toUpperCase(), act: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; T = THEMES[S.theme]; } },
+  { id: 'set_sound',     title: 'SOUND',              sub: 'mitt pop, pitch sounds and menu clicks',      val: onoff('sound'), act: flip('sound') },
+  { id: 'set_haptics',   title: 'CONTROLLER HAPTICS', sub: 'a buzz on catches and when you point at a button', val: onoff('haptics'), act: flip('haptics') },
+  { id: 'set_fade',      title: 'MENU AUTO-FADE',     sub: 'dims the menu while you catch',               val: onoff('fade'), act: flip('fade') },
+  { id: 'set_countdown', title: 'START COUNTDOWN',     sub: '3, 2, 1 above the pitcher before you start',  val: onoff('countdown'), act: flip('countdown') },
+];
+SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 120 + i * 58, w: 320, h: 50, label: r.val, show: onPage('settings') }));
+
+// pitch types page
+const PRESETS = [['preset_all', 'ALL', Object.keys(PITCHES)], ['preset_fast', 'FASTBALLS', ['FF', 'SI', 'FC']], ['preset_break', 'BREAKING', ['SL', 'ST', 'CU']], ['preset_off', 'OFF-SPEED', ['CH', 'FS', 'KN']]];
+PRESETS.forEach(([id, label, keys], i) => buttons.push({ id, x: 40 + i * 239, y: 120, w: 227, h: 56, label, show: onPage('pitches'),
+  sel: () => Object.keys(PITCHES).every(k => !!S.pitches[k] === keys.includes(k)) }));
+Object.keys(PITCHES).forEach((k, i) => buttons.push({ id: 'pt_' + k, x: 40 + (i % 3) * 322, y: 192 + Math.floor(i / 3) * 146, w: 300, h: 134,
+  label: PITCHES[k].name.toUpperCase(), tile: k, sel: () => !!S.pitches[k], show: onPage('pitches') }));
+buttons.push({ id: 'pageback', x: 40, y: 772, w: 944, h: 66, label: 'BACK', show: () => ui.page === 'settings' || ui.page === 'pitches' });
+
+// session summary page
+buttons.push({ id: 'sumdone', x: 40,  y: 772, w: 460, h: 66, label: 'DONE  (clear stats)', show: onPage('summary') });
+buttons.push({ id: 'sumkeep', x: 524, y: 772, w: 460, h: 66, label: 'KEEP GOING', show: onPage('summary') });
+
+function pitchSummary() {
+  const on = Object.keys(PITCHES).filter(k => S.pitches[k]);
+  if (on.length === Object.keys(PITCHES).length) return 'ALL 9 PITCH TYPES   ▸';
+  return on.map(k => SHORT[k]).join(' · ') + '   ▸';
+}
+
+/* ---------- drawing ---------- */
+function drawPanel() {
+  ctx.setTransform(RS, 0, 0, RS, 0, 0);
+  ctx.clearRect(0, 0, CW, CH);
+  const d = isDark();
+
+  // glass shell, header strip and rim (SickMitts style)
+  ctx.save();
+  const bg = ctx.createLinearGradient(0, 0, 0, CH);
+  bg.addColorStop(0, d ? 'rgba(13,24,46,0.86)' : 'rgba(244,248,254,0.93)');
+  bg.addColorStop(1, d ? 'rgba(7,13,26,0.9)' : 'rgba(224,234,248,0.95)');
+  ctx.fillStyle = bg; rrPath(ctx, 0, 0, CW, CH, 34); ctx.fill();
+  rrPath(ctx, 2, 2, CW - 4, CH - 4, 32); ctx.clip();
+  ctx.fillStyle = d ? 'rgba(24,42,74,0.72)' : 'rgba(210,225,245,0.85)'; ctx.fillRect(0, 0, CW, 56);
+  ctx.fillStyle = d ? 'rgba(255,255,255,0.08)' : 'rgba(15,30,60,0.08)'; ctx.fillRect(0, 55, CW, 1.5);
+  ctx.restore();
+  ctx.strokeStyle = ui.dragging ? 'rgba(255,209,102,0.95)' : (d ? 'rgba(76,201,240,0.68)' : T.accent);
+  ctx.lineWidth = ui.dragging ? 7 : 4; rrPath(ctx, 2, 2, CW - 4, CH - 4, 34); ctx.stroke();
+  ctx.strokeStyle = d ? 'rgba(255,255,255,0.18)' : 'rgba(255,255,255,0.75)'; ctx.lineWidth = 1.5;
+  rrPath(ctx, 5, 5, CW - 10, CH - 10, 31); ctx.stroke();
+
+  // header: drag grip, logo + title
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = ui.dragging ? '#ffd166' : T.dim;
+  for (let gx = 0; gx < 3; gx++) for (let gy = 0; gy < 2; gy++) { ctx.beginPath(); ctx.arc(46 + gx * 10, 23 + gy * 10, 2.8, 0, Math.PI * 2); ctx.fill(); }
+  ctx.textAlign = 'left'; ctx.font = '600 16px system-ui, sans-serif';
+  ctx.fillText(ui.dragging ? 'MOVING…' : 'DRAG PANEL', 84, 29);
+  ctx.font = '800 25px system-ui, sans-serif';
+  const w1 = ctx.measureText('BACKSTOP ').width, w2 = ctx.measureText('MR').width, tx = CW / 2 - (w1 + w2) / 2 + 18;
+  drawLogo(tx - 24, 28, 0.85);
+  ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.fillText('BACKSTOP', tx, 29);
+  ctx.fillStyle = '#e63946'; ctx.fillText('MR', tx + w1, 29);
+
+  if (ui.page === 'main') drawMain();
+  else drawPage();
+  drawButtons();
+  panelTex.needsUpdate = true;
+}
+
+function drawMain() {
+  const d = isDark(), total = totalPitches(), ok = stats.caught + stats.blocked;
+  // status chip
+  const st = game.mode === 'running' ? ['● LIVE', '#e63946'] : game.mode === 'paused' ? ['PAUSED', '#fb923c'] : game.mode === 'countdown' ? ['GET READY', '#ffd166'] : ['READY', T.dim];
+  ctx.font = '800 16px system-ui, sans-serif'; const cw = ctx.measureText(st[0]).width + 28;
+  ctx.fillStyle = d ? 'rgba(10,18,34,0.6)' : 'rgba(205,220,242,0.7)'; rrPath(ctx, 40, 70, cw, 28, 14); ctx.fill();
+  ctx.strokeStyle = st[1]; ctx.lineWidth = 2; rrPath(ctx, 40, 70, cw, 28, 14); ctx.stroke();
+  ctx.fillStyle = st[1]; ctx.textAlign = 'left'; ctx.fillText(st[0], 54, 85);
+
+  // hero readout with a soft spotlight
+  const glow = ctx.createRadialGradient(512, 116, 12, 512, 116, 230);
+  glow.addColorStop(0, d ? 'rgba(76,201,240,0.14)' : 'rgba(11,120,184,0.10)'); glow.addColorStop(1, 'rgba(76,201,240,0)');
+  ctx.fillStyle = glow; ctx.fillRect(250, 62, 524, 100);
+  ctx.textAlign = 'center'; ctx.fillStyle = T.text;
+  let hero;
+  if (game.mode === 'countdown') hero = 'GET READY  ' + Math.max(1, Math.ceil(game.cdT));
+  else if (total) hero = ok + ' / ' + total;
+  else hero = 'PLAY BALL';
+  fitFont(hero, 800, 76, 560, 'ui-monospace, Menlo, Consolas, monospace');
+  ctx.fillText(hero, 512, 116);
+  ctx.fillStyle = T.sub; ctx.font = '700 16px system-ui, sans-serif';
+  ctx.fillText(total ? 'CAUGHT  (CLEAN + PICKS)' : LEVELS[S.level].label.toUpperCase() + '  ·  ' + (S.dist === 'MLB' ? "60' 6\"" : "46'") + '  ·  ' + ({ R: 'RIGHTY', L: 'LEFTY', MIX: 'RIGHTY + LEFTY' })[S.hand], 512, 154);
+
+  // pill badges
+  const pct = total ? Math.round(100 * ok / total) : 0;
+  const pills = [
+    { text: 'STREAK ' + stats.streak + '  ·  BEST ' + stats.best, icon: 'trophy', col: T.gold },
+    { text: lastPitch ? lastPitch.mph + ' MPH ' + SHORT[lastPitch.key] : 'NO PITCHES YET', icon: 'bolt', col: T.accent },
+    { text: total ? pct + '% CAUGHT' : '0 MISSED', icon: 'check', col: T.green },
+  ];
+  ctx.font = '700 19px system-ui, sans-serif';
+  const widths = pills.map(p => ctx.measureText(p.text).width + 52);
+  let px = 512 - (widths.reduce((a, b) => a + b, 0) + 28) / 2;
+  pills.forEach((p, i) => {
+    drawGlassSurface(px, 168, widths[i], 34, 17,
+      d ? 'rgba(20,34,62,0.92)' : 'rgba(220,234,252,0.95)', d ? 'rgba(12,21,40,0.95)' : 'rgba(202,220,245,0.95)',
+      d ? 'rgba(255,255,255,0.14)' : 'rgba(15,30,60,0.16)', 0.12);
+    drawUiIcon(p.icon, px + 19, 185, 15, p.col);
+    ctx.textAlign = 'left'; ctx.fillStyle = d ? '#f1f5f9' : '#0f172a'; ctx.font = '700 19px system-ui, sans-serif';
+    ctx.fillText(p.text, px + 33, 186);
+    px += widths[i] + 14;
+  });
+
+  // row labels
+  ctx.textAlign = 'left'; ctx.fillStyle = T.sub; ctx.font = '700 22px system-ui, sans-serif';
+  [['DISTANCE', 322], ['LEVEL', 400], ['PITCHER', 478], ['PITCHES', 556], ['LOCATION', 634], ['PACE', 712]].forEach(([t, y]) => ctx.fillText(t, 40, y + 32));
+
+  // level stepper readout
+  const L = LEVELS[S.level];
+  card(303, 400, 593, 62, 20, true);
+  ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = '800 25px system-ui, sans-serif';
+  ctx.fillText(L.label.toUpperCase(), 599, 422);
+  ctx.fillStyle = T.sub; ctx.font = '600 16px system-ui, sans-serif';
+  ctx.fillText('typical fastball ' + L.fb + ' mph  ·  level ' + (LEVEL_KEYS.indexOf(S.level) + 1) + ' of ' + LEVEL_KEYS.length, 599, 446);
+
+  // footer tip
+  ctx.textAlign = 'right'; ctx.fillStyle = T.dim; ctx.font = '500 16px system-ui, sans-serif';
+  ctx.fillText(S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 808);
+  ctx.fillText('Grab the panel background to move it', 984, 830);
+}
+
+function drawPage() {
+  const title = (t) => { ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = '800 32px system-ui, sans-serif'; ctx.fillText(t, 512, 88); };
+  if (ui.page === 'settings') {
+    title('SETTINGS');
+    SETROWS.forEach((r, i) => {
+      const y = 120 + i * 58;
+      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 22px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 16);
+      ctx.fillStyle = T.sub; ctx.font = '600 15px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 38);
+    });
+    drawLogo(66, 734, 1.0);
+    ctx.textAlign = 'left'; ctx.fillStyle = T.dim; ctx.font = '600 15px system-ui, sans-serif';
+    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 735);
+  } else if (ui.page === 'pitches') {
+    title('PITCH TYPES');
+    const n = Object.keys(PITCHES).filter(k => S.pitches[k]).length;
+    ctx.textAlign = 'center'; ctx.fillStyle = T.dim; ctx.font = '600 17px system-ui, sans-serif';
+    ctx.fillText(n + ' of 9 selected  ·  each pitch is picked at random  ·  movement shown for a right-hander at MLB level', 512, 750);
+  } else if (ui.page === 'summary') {
+    const total = totalPitches(), ok = stats.caught + stats.blocked;
+    title('SESSION SUMMARY');
+    ctx.fillStyle = T.text; ctx.font = '800 110px ui-monospace, Menlo, Consolas, monospace'; ctx.fillText(ok + ' / ' + total, 512, 186);
+    ctx.fillStyle = T.gold; ctx.font = '800 30px system-ui, sans-serif';
+    ctx.fillText(Math.round(100 * ok / Math.max(1, total)) + '% CAUGHT  ·  BEST STREAK ' + stats.best, 512, 262);
+    ctx.fillStyle = T.sub; ctx.font = '600 20px system-ui, sans-serif';
+    ctx.fillText('clean ' + stats.caught + '  ·  picked out of the dirt ' + stats.blocked + '  ·  missed ' + stats.missed, 512, 300);
+    const keys = Object.keys(PITCHES).filter(k => stats.byType[k]);
+    keys.forEach((k, i) => {
+      const s = stats.byType[k], x = 40 + (i % 3) * 322, y = 336 + Math.floor(i / 3) * 132;
+      card(x, y, 300, 118, 20, false);
+      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '800 22px system-ui, sans-serif'; ctx.fillText(PITCHES[k].name.toUpperCase(), x + 18, y + 28);
+      ctx.fillStyle = T.sub; ctx.font = '600 17px system-ui, sans-serif'; ctx.fillText(s.ok + ' of ' + s.n + ' caught', x + 18, y + 58);
+      const p = s.ok / s.n;
+      ctx.fillStyle = T.barOff; rrPath(ctx, x + 18, y + 80, 264, 12, 6); ctx.fill();
+      ctx.fillStyle = p >= 0.8 ? '#10b981' : p >= 0.5 ? '#ffd166' : '#e63946'; rrPath(ctx, x + 18, y + 80, Math.max(12, 264 * p), 12, 6); ctx.fill();
+      ctx.textAlign = 'right'; ctx.fillStyle = T.text; ctx.font = '800 22px system-ui, sans-serif'; ctx.fillText(Math.round(p * 100) + '%', x + 282, y + 58);
+    });
+  }
+}
+
+function drawButtons() {
+  const d = isDark();
+  for (const b of buttons) {
+    if (b.show && !b.show()) continue;
+    const hov = ui.hovered === b.id, pressed = ui.pressId === b.id, sel = !!(b.sel && b.sel()), off = !!(b.off && b.off());
+    let label = typeof b.label === 'function' ? b.label() : b.label;
+    const running = game.mode === 'running', cd = game.mode === 'countdown';
+    let topCol = d ? 'rgba(38,58,94,0.88)' : 'rgba(202,220,244,0.95)';
+    let botCol = d ? 'rgba(24,38,66,0.92)' : 'rgba(176,200,232,0.96)';
+    let borderCol = d ? 'rgba(255,255,255,0.12)' : 'rgba(15,30,60,0.16)';
+    let rim = d ? 0.16 : 0.5;
+    const radius = b.hero ? 46 : 20;
+    if (b.hero) {
+      if (running || cd) { label = running ? 'PAUSE' : 'CANCEL'; topCol = '#fb923c'; botCol = '#ea580c'; borderCol = '#fed7aa'; rim = 0.35; }
+      else { label = game.mode === 'paused' ? 'RESUME' : 'START'; topCol = '#10b981'; botCol = '#059669'; borderCol = '#6ee7b7'; rim = 0.42; }
+    } else if (sel) { topCol = '#2274b0'; botCol = '#144d7a'; borderCol = T.accent; rim = 0.28; }
+    if (off) { topCol = botCol = d ? 'rgba(20,29,48,0.65)' : 'rgba(225,233,244,0.75)'; borderCol = 'rgba(255,255,255,0.04)'; rim = 0; }
+    else if (pressed) { topCol = botCol = T.press; borderCol = T.accent; }
+    else if (hov) { topCol = T.accent; botCol = d ? '#38bdf8' : '#0284c7'; borderCol = '#ffffff'; rim = 0.45; }
+    const inset = pressed ? 3 : 0, x = b.x + inset, y = b.y + inset, w = b.w - 2 * inset, h = b.h - 2 * inset;
+    if (!off && (b.hero || hov)) {                                  // soft glow on START and hovered buttons
+      ctx.save();
+      ctx.shadowColor = b.hero ? ((running || cd) ? 'rgba(249,115,22,0.45)' : 'rgba(16,185,129,0.5)') : 'rgba(76,201,240,0.42)';
+      ctx.shadowBlur = 18; ctx.shadowOffsetY = 4; rrPath(ctx, x, y, w, h, radius); ctx.fillStyle = topCol; ctx.fill(); ctx.restore();
+    }
+    drawGlassSurface(x, y, w, h, radius, topCol, botCol, borderCol, rim);
+    const fg = off ? T.dim : hov ? T.hoverText : (sel || b.hero) ? '#ffffff' : T.text;
+    ctx.fillStyle = fg; ctx.textBaseline = 'middle';
+
+    if (b.tile) {                                                   // pitch-type tile
+      const P = PITCHES[b.tile], sub = hov ? T.hoverText : sel ? '#d6ecff' : T.sub;
+      ctx.textAlign = 'left'; fitFont(label, 800, 22, w - 70); ctx.fillText(label, x + 18, y + 30);
+      const mph = Math.round(LEVELS.MLB.fb * P.velo), rpm = Math.round(P.bu * LEVELS.MLB.fb * P.velo / 10) * 10;
+      ctx.fillStyle = sub; ctx.font = '600 16px system-ui, sans-serif';
+      ctx.fillText(mph + ' mph  ·  ' + rpm + ' rpm', x + 18, y + 64);
+      const mv = P.knuckle ? 'flutters at random' : (P.ivb >= 0 ? '+' : '') + P.ivb + '" ride  ·  ' + Math.abs(P.hb) + '" ' + (P.hb >= 0 ? 'arm-side' : 'glove-side');
+      ctx.fillText(mv, x + 18, y + 92);
+      // check box
+      ctx.strokeStyle = sel ? '#ffffff' : (hov ? T.hoverText : T.dim); ctx.lineWidth = 2.5;
+      rrPath(ctx, x + w - 46, y + 16, 28, 28, 8); ctx.stroke();
+      if (sel) drawUiIcon('check', x + w - 32, y + 30, 18, '#ffffff');
+      continue;
+    }
+    let fs = b.hero ? 52 : b.h <= 52 ? 22 : 24;
+    const weight = b.hero ? 800 : 700;
+    if (b.icon) {
+      const iSz = b.h <= 56 ? 18 : 24, gap = 12;
+      fitFont(label, weight, fs, w - iSz - gap - 36);
+      const lw = ctx.measureText(label).width, sx = x + (w - (iSz + gap + lw)) / 2;
+      drawUiIcon(b.icon, sx + iSz / 2, y + h / 2 + 1, iSz, fg === T.text ? T.accent : fg);
+      ctx.fillStyle = fg; ctx.textAlign = 'left'; ctx.fillText(label, sx + iSz + gap, y + h / 2 + 2);
+    } else {
+      fitFont(label, weight, (label === '◀' || label === '▶') ? 30 : fs, w - 24);
+      ctx.textAlign = 'center'; ctx.fillText(label, x + w / 2, y + h / 2 + 2);
+    }
+  }
+}
+
+/* ---------- presses ---------- */
+function pressButton(id) {
+  const now = game.now;
+  if (id === 'opensettings') ui.page = 'settings';
+  else if (id === 'openpitches') ui.page = 'pitches';
+  else if (id === 'pageback') ui.page = 'main';
+  else if (id === 'toggle') toggleRun();
+  else if (id === 'reset') endSession();
+  else if (id === 'recenter') game.recenterIn = 1;
+  else if (id === 'menuhome') { S.panel = null; saveSettings(); placePanel(); }
+  else if (id === 'sumdone') { resetStats(); ui.page = 'main'; game.mode = 'idle'; abortWindup(); drawHud(null); }
+  else if (id === 'sumkeep') ui.page = 'main';
+  else if (id === 'lvprev' || id === 'lvnext') {
+    const i = LEVEL_KEYS.indexOf(S.level) + (id === 'lvnext' ? 1 : -1);
+    if (i >= 0 && i < LEVEL_KEYS.length) S.level = LEVEL_KEYS[i];
+  } else if (id.startsWith('dist_')) S.dist = id.slice(5);
+  else if (id.startsWith('hand_')) S.hand = id.slice(5);
+  else if (id.startsWith('loc_')) S.loc = id.slice(4);
+  else if (id.startsWith('pace_')) { S.pace = id.slice(5); if (S.pace !== 'DEMAND') game.nextAt = Math.max(game.nextAt, now + 1); }
+  else if (id.startsWith('pt_')) {
+    const k = id.slice(3); S.pitches[k] = !S.pitches[k];
+    if (!Object.keys(PITCHES).some(q => S.pitches[q])) S.pitches[k] = true;    // always keep at least one
+  } else if (id.startsWith('preset_')) {
+    const p = PRESETS.find(q => q[0] === id); Object.keys(PITCHES).forEach(k => { S.pitches[k] = p[2].includes(k); });
+  } else {
+    const r = SETROWS.find(q => q.id === id); if (r) r.act();
+  }
+  saveSettings();
+  updateZoneAid();
+  if (game.phase !== 'windup') idlePitcher();
+  drawPanel();
+}
+const soundFor = (id) => id === 'toggle' ? (game.mode === 'running' || game.mode === 'countdown' ? 'start' : 'stop')
+  : (id.startsWith('set_') || id.startsWith('pt_') || id.startsWith('preset_')) ? 'toggle' : 'click';
+
+/* ============================== INPUTS (controllers + hands) ============================== */
+const reticleGeo = new THREE.RingGeometry(0.005, 0.014, 24), reticleCoreGeo = new THREE.CircleGeometry(0.0055, 20);
 const inputs = [0, 1].map((i) => {
   const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
   scene.add(ctrl, grip, hand);
   const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
-    new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.8 }));
+    new THREE.LineBasicMaterial({ color: 0x4cc9f0, transparent: true, opacity: 0.8 }));
   ray.visible = false; ctrl.add(ray);
+  const ret = new THREE.Group();
+  ret.add(new THREE.Mesh(reticleGeo, new THREE.MeshBasicMaterial({ color: 0x4cc9f0, transparent: true, opacity: 0.95, depthTest: false })));
+  ret.add(new THREE.Mesh(reticleCoreGeo, new THREE.MeshBasicMaterial({ color: 0xffffff, depthTest: false })));
+  ret.renderOrder = 30; ret.visible = false; scene.add(ret);
   const ring = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0x7fd1ff, wireframe: true, transparent: true, opacity: 0.35 }));
   ring.visible = false; field.add(ring);
-  const mitt = buildMitt(); field.add(mitt);
-  const o = { i, ctrl, grip, hand, ray, ring, mitt, hasN: false, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false };
-  ctrl.addEventListener('connected', (e) => { o.source = e.data; o.mitt.scale.x = e.data.handedness === 'right' ? -1 : 1; });
-  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; o.ring.visible = false; o.ray.visible = false; o.mitt.visible = false; });
-  ctrl.addEventListener('select', () => onSelect(o));
+  const o = { i, ctrl, grip, hand, ray, ret, ring, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false, dragEnd: -1e9 };
+  ctrl.addEventListener('connected', (e) => { o.source = e.data; });
+  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; ring.visible = false; ray.visible = false; ret.visible = false; });
+  ctrl.addEventListener('selectstart', () => {
+    if (drag.o) return;
+    const h = pickXR(o);
+    if (h.id) { ui.pressId = h.id; drawPanel(); }
+    else if (h.onPanel) startDrag(o, h);
+  });
+  ctrl.addEventListener('selectend', () => { if (ui.pressId) { ui.pressId = null; drawPanel(); } endDrag(o); });
+  ctrl.addEventListener('select', () => {
+    if (drag.o === o || performance.now() - o.dragEnd < 200) return;   // that press was a drag, not a click
+    const h = pickXR(o);
+    if (h.id) { initAudio(); pressButton(h.id); buzz(o, 0.5, 35); uiSound(soundFor(h.id)); }
+    else if (!h.onPanel && S.pace === 'DEMAND') requestPitch();
+  });
   return o;
 });
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _axis = new THREE.Vector3();
-const _f = new THREE.Vector3(), _n = new THREE.Vector3(), _x = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
-const _gq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _mx = new THREE.Matrix4();
 function mittAllowed(o) {
   if (S.mitt === 'ANY' || !o.source) return true;
   return (S.mitt === 'L' && o.source.handedness === 'left') || (S.mitt === 'R' && o.source.handedness === 'right');
@@ -654,45 +908,20 @@ function updateCatchPoint(o) {
       const w = o.hand.joints['wrist'], m = o.hand.joints['middle-finger-phalanx-proximal'];
       if (w && m && w.visible !== false && m.visible !== false) {
         w.getWorldPosition(_a); m.getWorldPosition(_b);
-        o.cur.lerpVectors(_a, _b, 0.55); o.valid = true;   // centre of the palm
-        // mitt orientation: fingers = wrist -> middle knuckle, pocket = palm normal
-        const im = o.hand.joints['index-finger-metacarpal'], pm = o.hand.joints['pinky-finger-metacarpal'], mm = o.hand.joints['middle-finger-metacarpal'];
-        if (im && pm && mm) {
-          mm.getWorldPosition(_f).sub(_a);
-          im.getWorldPosition(_c); pm.getWorldPosition(_d); _c.sub(_d);
-          _n.crossVectors(_c, _f); if (src.handedness === 'left') _n.negate();
-          o.hasN = true;
-        } else { _f.set(0, 1, 0); o.hasN = false; }
+        o.cur.lerpVectors(_a, _b, 0.55); o.valid = true;      // centre of the palm
       }
     } else if (o.grip.visible !== false) {
-      o.grip.getWorldPosition(o.cur); o.valid = true;      // grip = palm of the hand holding it
-      o.grip.getWorldQuaternion(_gq);
-      _f.set(0, 0, -1).applyQuaternion(_gq);               // through the fist = mitt finger direction
-      o.hasN = false;
+      o.grip.getWorldPosition(o.cur); o.valid = true;         // grip = palm of the hand holding it
     }
   }
   if (o.valid) field.worldToLocal(o.cur);
-  const showMitt = o.valid && S.aidMitt && mittAllowed(o) && !game.menuOpen;
-  o.mitt.visible = showMitt;
-  if (showMitt) {
-    field.getWorldQuaternion(_fq).invert();
-    _f.applyQuaternion(_fq).normalize();
-    if (o.hasN) _n.applyQuaternion(_fq); else _n.set(0, 0, -1);   // controllers: pocket faces the pitcher
-    _n.addScaledVector(_f, -_n.dot(_f));
-    if (_n.lengthSq() < 1e-4) _n.set(0, 1, 0).addScaledVector(_f, -_f.y);
-    _n.normalize();
-    _x.crossVectors(_f, _n);
-    _mx.makeBasis(_x, _f, _n);
-    o.mitt.quaternion.setFromRotationMatrix(_mx);
-    o.mitt.position.copy(o.cur);
-  }
   if (!o.prevValid) o.prev.copy(o.cur);
-  const show = o.valid && S.aidCatch && mittAllowed(o) && !game.menuOpen;
+  const show = o.valid && S.aidCatch && mittAllowed(o);
   o.ring.visible = show;
   if (show) { o.ring.position.copy(o.cur); o.ring.scale.setScalar(CATCH_R[S.catchSize]); }
 }
 
-// ---------------------------------------------------------------- ray picking
+/* ---------- pointing at the menu ---------- */
 const raycaster = new THREE.Raycaster();
 const _m4 = new THREE.Matrix4();
 function setRayFromController(o) {
@@ -700,91 +929,129 @@ function setRayFromController(o) {
   raycaster.ray.origin.setFromMatrixPosition(o.ctrl.matrixWorld);
   raycaster.ray.direction.set(0, 0, -1).applyMatrix4(_m4);
 }
-function pickPanel() {
-  if (!panel.visible) return null;
+function pickRay() {                              // uses the current raycaster ray
   const hit = raycaster.intersectObject(panel, false)[0];
-  return hit || null;
+  if (!hit || !hit.uv) return { id: null, onPanel: false };
+  const cx = hit.uv.x * CW, cy = (1 - hit.uv.y) * CH;
+  const b = buttons.find(b => (!b.show || b.show()) && !(b.off && b.off()) && cx >= b.x - 4 && cx <= b.x + b.w + 4 && cy >= b.y - 4 && cy <= b.y + b.h + 4);
+  return { id: b ? b.id : null, onPanel: true, point: hit.point, dist: hit.distance };
 }
-function clickPanelAt(uv) {
-  const x = uv.x * PW, y = (1 - uv.y) * PH;
-  for (const b of buttons) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { initAudio(); b.onClick(); return true; }
-  return false;
+function pickXR(o) { if (!o.source) return { id: null, onPanel: false }; setRayFromController(o); return pickRay(); }
+
+/* ---------- drag the menu: press on the panel background and move it ---------- */
+const drag = { o: null, dist: 1, off: new THREE.Vector3() };
+const _ro = new THREE.Vector3(), _re = new THREE.Vector3(), _rd = new THREE.Vector3();
+function rayLocal(o) {                            // controller ray in plate coordinates
+  _m4.identity().extractRotation(o.ctrl.matrixWorld);
+  _ro.setFromMatrixPosition(o.ctrl.matrixWorld);
+  _rd.set(0, 0, -1).applyMatrix4(_m4);
+  _re.copy(_ro).add(_rd);
+  field.worldToLocal(_ro); field.worldToLocal(_re);
+  _rd.copy(_re).sub(_ro).normalize();
 }
-function onSelect(o) {
-  if (!o.source) return;
-  setRayFromController(o);
-  if (game.menuOpen) { const h = pickPanel(); if (h) clickPanelAt(h.uv); return; }
-  if (menuButton.visible && raycaster.intersectObject(menuButton, false).length) { openMenu(); return; }
-  if (S.pace === 'DEMAND') requestPitch();
+const headL = new THREE.Vector3(0, 0.95, 0.9);
+function facePanel() {                            // turn the panel toward your head
+  const p = panel.position, dx = headL.x - p.x, dz = headL.z - p.z, h = Math.hypot(dx, dz) || 1e-6;
+  panel.rotation.set(THREE.MathUtils.clamp(-Math.atan2(headL.y - p.y, h) - 0.1, -0.9, 0.5), Math.atan2(dx, dz), 0);
+}
+function placePanel() {
+  if (!renderer.xr.isPresenting) {                // desktop preview: right in front of the camera
+    panel.position.set(0, 1.0, 0.18); panel.rotation.set(0, 0, 0); panel.lookAt(camera.position); return;
+  }
+  const P = S.panel;
+  if (P) panel.position.set(P.x, P.y, P.z);
+  else panel.position.set(headL.x + 0.85, THREE.MathUtils.clamp(headL.y - 0.05, 0.7, 1.7), headL.z - 0.35);   // off to your right, clear of the pitches
+  facePanel();
+}
+function startDrag(o, h) {
+  rayLocal(o);
+  const hp = field.worldToLocal(h.point.clone());
+  drag.o = o; drag.dist = THREE.MathUtils.clamp(hp.distanceTo(_ro), 0.3, 4);
+  drag.off.copy(panel.position).sub(hp);
+  ui.dragging = true; drawPanel();
+}
+function updateDrag() {
+  rayLocal(drag.o);
+  let x = _ro.x + _rd.x * drag.dist + drag.off.x, y = _ro.y + _rd.y * drag.dist + drag.off.y, z = _ro.z + _rd.z * drag.dist + drag.off.z;
+  y = THREE.MathUtils.clamp(y, 0.3, 2.3);
+  const hx = x - headL.x, hz = z - headL.z, hl = Math.hypot(hx, hz) || 1e-6, cl = THREE.MathUtils.clamp(hl, 0.4, 2.5);
+  x = headL.x + hx / hl * cl; z = headL.z + hz / hl * cl;
+  panel.position.set(x, y, z);
+  facePanel();
+}
+function endDrag(o) {
+  if (drag.o !== o) return;
+  drag.o = null; o.dragEnd = performance.now(); ui.dragging = false;
+  S.panel = { x: panel.position.x, y: panel.position.y, z: panel.position.z };
+  saveSettings(); drawPanel();
 }
 
-// Desktop mouse support
+// desktop preview: mouse hover and click
+const _ndc = new THREE.Vector2();
+function mousePick(e) {
+  _ndc.set((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(_ndc, camera);
+  return pickRay();
+}
+renderer.domElement.addEventListener('pointermove', (e) => {
+  if (renderer.xr.isPresenting) return;
+  const h = mousePick(e);
+  if (h.id !== ui.hovered) { ui.hovered = h.id; drawPanel(); }
+  renderer.domElement.style.cursor = h.id ? 'pointer' : 'default';
+});
 renderer.domElement.addEventListener('pointerdown', (e) => {
   if (renderer.xr.isPresenting) return;
   initAudio();
-  const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
-  raycaster.setFromCamera(ndc, camera);
-  if (game.menuOpen) { const h = pickPanel(); if (h) clickPanelAt(h.uv); }
-  else if (raycaster.intersectObject(menuButton, false).length) openMenu();
-  else if (S.pace === 'DEMAND') requestPitch();
+  const h = mousePick(e);
+  if (h.id) { pressButton(h.id); uiSound(soundFor(h.id)); }
+  else if (!h.onPanel && S.pace === 'DEMAND') requestPitch();
 });
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'm' || e.key === 'M') { game.menuOpen ? startPlay() : openMenu(); }
-  if (e.key === ' ') { e.preventDefault(); if (!game.menuOpen && S.pace === 'DEMAND') requestPitch(); }
+  if (e.key === ' ') { e.preventDefault(); initAudio(); toggleRun(); drawPanel(); }
+  if (e.key === 'n' || e.key === 'N') requestPitch();
 });
 
-// ---------------------------------------------------------------- game flow
-const game = { started: false, menuOpen: true, phase: 'wait', windupStart: 0, nextAt: 0, pitch: null, launched: false, ball: null, demand: false, recenterIn: 0, now: 0 };
-const headL = new THREE.Vector3(0, 0.95, 0.9);
+/* ============================== GAME FLOW ============================== */
+const game = { mode: 'idle', cdT: 0, cdNum: 0, phase: 'wait', windupStart: 0, nextAt: 0, pitch: null, launched: false, ball: null, demand: false, recenterIn: 0, now: 0 };
 
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
-
 function pickTarget(key, L) {
   const [zb, zt] = L.zone, hx = 8.5 * INCH, r = Math.random;
   const breaking = ['CU', 'SL', 'ST', 'FS', 'CH', 'KN'].includes(key);
   const dirtP = S.loc === 'BLOCK' ? 0.6 : S.loc === 'MIXED' ? (breaking ? 0.18 : 0.05) : 0;
-  if (r() < dirtP) return { x: (r() * 2 - 1) * 0.45, y: -0.05 - r() * 0.3, dirt: true };
+  if (r() < dirtP) return { x: (r() * 2 - 1) * 0.45, y: -0.05 - r() * 0.3 };
   let x, y;
   if (S.loc === 'MIXED') { x = (r() * 2 - 1) * (hx + 0.18); y = zb - 0.18 + r() * (zt - zb + 0.36); }
   else { x = (r() * 2 - 1) * (hx - 0.02); y = zb + 0.03 + r() * (zt - zb - 0.06); }
-  if (breaking || key === 'SI') y += (zb - y) * 0.35;            // pitchers keep soft stuff and sinkers down
-  return { x, y, dirt: false };
+  if (breaking || key === 'SI') y += (zb - y) * 0.35;            // soft stuff and sinkers stay down
+  return { x, y };
 }
-
 function makePitch() {
   const keys = Object.keys(PITCHES).filter(k => S.pitches[k]);
   if (!keys.length) keys.push('FF');
   const key = keys[Math.floor(Math.random() * keys.length)];
   const P = PITCHES[key], L = LEVELS[S.level];
   const hand = S.hand === 'MIX' ? (Math.random() < 0.5 ? 'R' : 'L') : S.hand;
-  const fb = L.fb + gauss() * L.sd;
-  const mph = fb * P.velo * (1 + (Math.random() - 0.5) * 0.02);
+  const mph = (L.fb + gauss() * L.sd) * P.velo * (1 + (Math.random() - 0.5) * 0.02);
   const spin = spinFor(P, mph, L.spinK, hand, P.eff * L.effK);
-  // small pitch-to-pitch wobble in spin axis (about +/- 8 degrees)
-  const wob = (Math.random() - 0.5) * 0.28, cw = Math.cos(wob), sw = Math.sin(wob);
+  const wob = (Math.random() - 0.5) * 0.28, cw = Math.cos(wob), sw = Math.sin(wob);   // +/- 8 degrees of spin-axis wobble
   const ax = spin.ax * cw - spin.ay * sw, ay = spin.ax * sw + spin.ay * cw; spin.ax = ax; spin.ay = ay;
-  const rel = releasePoint(S.level, S.dist, hand);
-  const base = rel.slice();
+  const rel = releasePoint(S.level, S.dist, hand), base = rel.slice();
   rel[0] += (Math.random() - 0.5) * 0.06; rel[1] += (Math.random() - 0.5) * 0.05;
   const tg = pickTarget(key, L);
   const v0 = aimPitch(rel, [tg.x, tg.y, PLATE_FRONT_Z], mph * MPH, spin);
   if (P.knuckle) spin.flutter = makeFlutter(Math.random, mph * MPH);
   const br = measureBreak(rel, v0, spin);
-  return { key, P, hand, mph, spin, rel, base, v0, br, dirt: tg.dirt };
+  return { key, P, hand, mph, spin, rel, base, v0, br };
 }
-
 function idlePitcher() {
   const hand = S.hand === 'L' ? 'L' : 'R';
   placePitcher(hand, releasePoint(S.level, S.dist, hand));
   applyPose(rig, POSE_SET);
   rig.handBall.visible = true;
 }
-
-function requestPitch() {
-  if (game.phase === 'wait' && ballDone()) game.demand = true;
-}
 function ballDone() { const b = game.ball; return !b || (b.resolved && game.now - b.resolvedAt > 0.8); }
-
+function requestPitch() { if (game.mode === 'running' && game.phase === 'wait' && ballDone()) game.demand = true; }
 function startWindup(now) {
   game.pitch = makePitch();
   placePitcher(game.pitch.hand, game.pitch.base);
@@ -792,47 +1059,44 @@ function startWindup(now) {
   rig.handBall.visible = true;
   drawHud(null);
 }
-
+function abortWindup() { if (game.phase === 'windup' && !game.launched) { game.phase = 'wait'; idlePitcher(); } }
 function launch(now) {
   const p = game.pitch;
-  game.ball = { p: p.rel.slice(), v: p.v0.slice(), spin: p.spin, t: 0, bounced: 0, resolved: false, resolvedAt: 0, catcher: null, born: now, pitch: p, done: false };
+  game.ball = { p: p.rel.slice(), v: p.v0.slice(), spin: p.spin, t: 0, bounced: 0, resolved: false, resolvedAt: 0, catcher: null, pitch: p, done: false };
   _axis.set(p.spin.ax, p.spin.ay, p.spin.az);
-  ballMesh.position.set(p.rel[0], p.rel[1], p.rel[2]);
-  ballMesh.visible = true;
-  rig.handBall.visible = false;
-  game.launched = true;
+  ballMesh.position.set(p.rel[0], p.rel[1], p.rel[2]); ballMesh.visible = true;
+  rig.handBall.visible = false; game.launched = true;
   sndRelease();
 }
-
 function describe(p) {
   const armX = p.hand === 'R' ? -1 : 1;
   const h = Math.round(p.br.dx * armX), v = Math.round(p.br.dy);
   const hTxt = h === 0 ? '0" side' : `${Math.abs(h)}" ${h > 0 ? 'arm-side' : 'glove-side'}`;
-  const vTxt = `IVB ${v > 0 ? '+' : ''}${v}"`;
+  const plate = Math.round(p.br.plateSpeed / MPH);
   return {
     head: `${p.P.short} ${Math.round(p.mph)} MPH`,
-    sub: p.P.knuckle ? `${p.hand}HP · flutter ${Math.round(Math.hypot(p.br.dx, p.br.dy))}" · ${Math.round(p.br.plateSpeed / MPH)} at plate`
-                     : `${p.hand}HP · ${vTxt}, ${hTxt} · ${Math.round(p.br.plateSpeed / MPH)} at plate`,
+    sub: p.P.knuckle ? `${p.hand}HP · flutter ${Math.round(Math.hypot(p.br.dx, p.br.dy))}" · ${plate} at plate`
+                     : `${p.hand}HP · IVB ${v > 0 ? '+' : ''}${v}", ${hTxt} · ${plate} at plate`,
   };
 }
-
 function resolve(result, o) {
-  const b = game.ball;
+  const b = game.ball, p = b.pitch;
   b.resolved = true; b.resolvedAt = game.now; b.result = result;
+  const bt = stats.byType[p.key] || (stats.byType[p.key] = { n: 0, ok: 0 });
+  bt.n++;
   if (result === 'miss') { stats.missed++; stats.streak = 0; sndMiss(); }
   else {
+    bt.ok++;
     if (result === 'caught') stats.caught++; else stats.blocked++;
     stats.streak++; stats.best = Math.max(stats.best, stats.streak);
-    sndPop();
-    b.catcher = o;
-    try { const ha = o.source && o.source.gamepad && o.source.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(1.0, 80); } catch (e) {}
+    sndPop(); b.catcher = o; buzz(o, 1.0, 80);
   }
-  const d = describe(b.pitch);
+  lastPitch = { key: p.key, mph: Math.round(p.mph), hand: p.hand, result };
+  const d = describe(p);
   const resTxt = result === 'caught' ? 'CAUGHT' : result === 'blocked' ? 'PICKED IT' : 'MISSED';
   const col = result === 'miss' ? '#ff6b6b' : '#5ef0a0';
   if (S.aidInfo) drawHud(`${resTxt} · ${d.head}`, d.sub, col); else drawHud(resTxt, null, col);
-  lastInfo = `${b.pitch.P.name}, ${d.head.replace(b.pitch.P.short + ' ', '')} · ${d.sub} · ${resTxt.toLowerCase()}`;
-  if (game.menuOpen) drawPanel();
+  drawPanel();
 }
 
 const SUB = 0.001;
@@ -844,23 +1108,20 @@ function updateBall(dt) {
     if (game.now - b.resolvedAt > 0.5) { ballMesh.visible = false; b.done = true; }
     return;
   }
-  const n = Math.max(1, Math.ceil(dt / SUB)), h = dt / n;
-  const R = CATCH_R[S.catchSize] + BALL_R;
+  const n = Math.max(1, Math.ceil(dt / SUB)), h = dt / n, R = CATCH_R[S.catchSize] + BALL_R;
   for (let k = 0; k < n; k++) {
     stepBall(b, h);
     const p = b.p, v = b.v;
-    if (p[1] < BALL_R && v[1] < 0) {          // ball in the dirt
-      p[1] = BALL_R;
-      v[1] = -0.42 * v[1];
-      v[0] = v[0] * 0.8 + (Math.random() - 0.5) * 1.6;
-      v[2] *= 0.75;
+    if (p[1] < BALL_R && v[1] < 0) {                // ball in the dirt
+      p[1] = BALL_R; v[1] = -0.42 * v[1];
+      v[0] = v[0] * 0.8 + (Math.random() - 0.5) * 1.6; v[2] *= 0.75;
       b.spin.w *= 0.2; b.spin.flutter = null;
       if (Math.abs(v[1]) < 0.4) v[1] = 0;
       if (b.bounced++ < 2) sndBounce();
     }
     if (!b.resolved) {
       const f = (k + 1) / n;
-      for (const o of inputs) {
+      for (const o of inputs) {                      // test the ball against the hand's swept position
         if (!o.valid || !mittAllowed(o)) continue;
         const cx = o.prev.x + (o.cur.x - o.prev.x) * f, cy = o.prev.y + (o.cur.y - o.prev.y) * f, cz = o.prev.z + (o.cur.z - o.prev.z) * f;
         const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
@@ -871,50 +1132,46 @@ function updateBall(dt) {
     }
   }
   ballMesh.position.set(b.p[0], b.p[1], b.p[2]);
-  const spinVis = b.spin.total * (b.bounced ? 0.2 : 1);
-  ballMesh.quaternion.premultiply(_q.setFromAxisAngle(_axis, spinVis * dt));
+  ballMesh.quaternion.premultiply(_q.setFromAxisAngle(_axis, b.spin.total * (b.bounced ? 0.2 : 1) * dt));
   if (b.resolved && (b.t > 4 || b.p[2] > headL.z + 6 || game.now - b.resolvedAt > 2)) { ballMesh.visible = false; b.done = true; }
 }
 
-function startPlay() {
+function toggleRun() {
   initAudio();
-  game.menuOpen = false; panel.visible = false; cursor.visible = false;
-  for (const o of inputs) o.ray.visible = false;
-  menuButton.visible = true;
-  if (!game.started) { game.started = true; }
-  game.nextAt = game.now + 1.5;
-  if (game.phase !== 'windup') drawHud(S.pace === 'DEMAND' ? 'PINCH / TRIGGER FOR A PITCH' : 'GET SET...', null, '#ffffff');
+  const now = game.now;
+  if (game.mode === 'running') { game.mode = 'paused'; abortWindup(); drawHud('PAUSED', null, '#fb923c'); }
+  else if (game.mode === 'countdown') { game.mode = 'idle'; drawHud(null); }
+  else if (game.mode === 'idle' && S.countdown) { game.mode = 'countdown'; game.cdT = 3; game.cdNum = 0; }
+  else {
+    game.mode = 'running'; game.nextAt = now + 1.2; game.demand = false;
+    drawHud(S.pace === 'DEMAND' ? 'PINCH / TRIGGER FOR A PITCH' : 'GET SET…', null, '#ffffff');
+  }
 }
-function openMenu() {
-  game.menuOpen = true; menuButton.visible = false;
-  if (game.phase === 'windup' && !game.launched) { game.phase = 'wait'; idlePitcher(); }
-  game.placePanel = true;
-  drawPanel();
-  panel.visible = true;
+function endSession() {                           // RESET: show the summary if any pitches were thrown
+  if (game.mode === 'running' || game.mode === 'countdown') { game.mode = 'paused'; abortWindup(); }
+  if (totalPitches() > 0) ui.page = 'summary';
+  else { game.mode = 'idle'; drawHud(null); }
 }
 
+/* ============================== PLACEMENT ============================== */
 const _hp = new THREE.Vector3(), _hd = new THREE.Vector3();
 function headPose() {
   const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
   cam.getWorldPosition(_hp); cam.getWorldDirection(_hd);
-  return cam;
-}
-function placePanelInFront() {
-  headPose();
-  const yaw = Math.atan2(_hd.x, _hd.z);
-  panel.position.set(_hp.x + Math.sin(yaw) * 0.62, _hp.y - 0.12, _hp.z + Math.cos(yaw) * 0.62);
-  panel.lookAt(_hp.x, _hp.y - 0.12, _hp.z);
 }
 function recenter() {
   if (!renderer.xr.isPresenting) return;
   headPose();
+  if (_hp.y < 0.3) { game.recenterIn = 10; return; }  // tracking not ready yet
   const len = Math.hypot(_hd.x, _hd.z) || 1, dx = _hd.x / len, dz = _hd.z / len;
   field.position.set(_hp.x + dx * 0.55, 0, _hp.z + dz * 0.55);
   field.rotation.set(0, Math.atan2(-dx, -dz), 0);
   field.updateMatrixWorld(true);
+  headL.copy(_hp); field.worldToLocal(headL);
+  placePanel();
 }
 
-// ---------------------------------------------------------------- main loop
+/* ============================== MAIN LOOP ============================== */
 let lastT = 0;
 renderer.setAnimationLoop((time) => {
   const now = time / 1000;
@@ -922,42 +1179,58 @@ renderer.setAnimationLoop((time) => {
   if (dt > 0.05) dt = 0.05;
   game.now = now;
 
-  if (game.recenterIn > 0 && --game.recenterIn === 0) { recenter(); if (game.menuOpen) placePanelInFront(); }
-  if (game.placePanel) { game.placePanel = false; placePanelInFront(); }
+  if (game.recenterIn > 0 && --game.recenterIn === 0) recenter();
   field.updateMatrixWorld(true);
+  headPose(); headL.copy(_hp); field.worldToLocal(headL);
 
-  headPose();
-  headL.copy(_hp); field.worldToLocal(headL);
-
+  // controllers / hands: catch points, face buttons, pointing at the menu
+  let hovered = null, hot = false, hovO = null;
   for (const o of inputs) {
     updateCatchPoint(o);
-    // face buttons toggle the menu
     const gp = o.source && o.source.gamepad;
     if (gp) {
       const pressed = !!((gp.buttons[4] && gp.buttons[4].pressed) || (gp.buttons[5] && gp.buttons[5].pressed));
-      if (pressed && !o.btn) { game.menuOpen ? startPlay() : openMenu(); }
+      if (pressed && !o.btn) { toggleRun(); uiSound(soundFor('toggle')); drawPanel(); }
       o.btn = pressed;
     }
-    o.ray.visible = game.menuOpen && !!o.source && renderer.xr.isPresenting;
+    if (renderer.xr.isPresenting && o.source) {
+      const h = pickXR(o);
+      const showRay = h.onPanel || drag.o === o;
+      o.ray.visible = showRay; o.ray.scale.z = h.dist || 1;
+      if (h.onPanel) {
+        hot = true;
+        o.ret.visible = true; o.ret.position.copy(h.point); o.ret.quaternion.copy(panel.getWorldQuaternion(_q));
+        o.ret.position.addScaledVector(_a.set(0, 0, 1).applyQuaternion(_q), 0.002);
+        o.ret.scale.setScalar(h.id ? 1.25 : 0.95);
+        o.ret.children[0].material.color.setHex(h.id ? 0xffd166 : 0x4cc9f0);
+        if (h.id && !drag.o) { hovered = h.id; hovO = o; }
+      } else o.ret.visible = false;
+    } else { o.ray.visible = false; o.ret.visible = false; }
+  }
+  if (drag.o) updateDrag();
+  if (renderer.xr.isPresenting) {
+    ui.hot = hot || !!drag.o;
+    if (hovered !== ui.hovered) { ui.hovered = hovered; if (hovered) buzz(hovO, 0.12, 8); drawPanel(); }
   }
 
-  // hover cursor on the panel
-  cursor.visible = false;
-  if (game.menuOpen && renderer.xr.isPresenting) {
-    for (const o of inputs) {
-      if (!o.source) continue;
-      setRayFromController(o);
-      const h = pickPanel();
-      if (h) {
-        cursor.visible = true; cursor.position.copy(h.point); cursor.quaternion.copy(panel.quaternion);
-        cursor.translateZ(0.002);
-        o.ray.scale.z = h.distance;
-      } else o.ray.scale.z = 1.5;
+  // the menu dims while you catch, and wakes up when you point at it
+  { const target = (S.fade && game.mode === 'running' && !ui.hot && renderer.xr.isPresenting) ? 0.25 : 1;
+    ui.fadeA += (target - ui.fadeA) * (1 - Math.exp(-5 * dt)); panel.material.opacity = ui.fadeA; }
+
+  // countdown
+  if (game.mode === 'countdown') {
+    game.cdT -= dt;
+    if (game.cdT <= 0) {
+      game.mode = 'running'; game.nextAt = now + 0.8; game.demand = false;
+      uiSound('go'); drawHud('PLAY BALL!', null, '#5ef0a0'); drawPanel();
+    } else {
+      const n = Math.ceil(game.cdT);
+      if (n !== game.cdNum) { game.cdNum = n; uiSound('tick'); drawHud(String(n), null, '#ffd166', true); drawPanel(); }
     }
   }
 
   // pitching
-  if (game.started && !game.menuOpen && game.phase === 'wait' && ballDone()) {
+  if (game.mode === 'running' && game.phase === 'wait' && ballDone()) {
     if (S.pace === 'DEMAND') { if (game.demand) { game.demand = false; startWindup(now); } }
     else if (now >= game.nextAt) startWindup(now);
   }
@@ -979,15 +1252,18 @@ renderer.setAnimationLoop((time) => {
   renderer.render(scene, camera);
 });
 
-// ---------------------------------------------------------------- XR session
+/* ============================== SESSION ============================== */
 const enterBtn = document.getElementById('enter'), msg = document.getElementById('msg');
-async function setupButton() {
-  if (!navigator.xr) { enterBtn.disabled = true; msg.textContent = 'WebXR not available here. Open this page in the Meta Quest browser (desktop preview below).'; return; }
-  let ok = false;
-  try { ok = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) {}
-  if (!ok) { enterBtn.disabled = true; msg.textContent = 'Mixed reality (immersive-ar) not supported on this device. Use the Quest 3 browser.'; }
+async function checkSupport() {
+  if (!navigator.xr) { enterBtn.textContent = 'WebXR not available'; msg.textContent = 'Open this page over HTTPS in the Meta Quest Browser (desktop preview below).'; return; }
+  try {
+    const ok = await navigator.xr.isSessionSupported('immersive-ar');
+    if (ok) { enterBtn.disabled = false; enterBtn.textContent = 'ENTER MIXED REALITY'; }
+    else { enterBtn.textContent = 'Immersive AR not supported'; msg.textContent = 'Use a Quest 3 / Quest 3S with the Meta Quest Browser.'; }
+  } catch (e) { enterBtn.textContent = 'Could not check XR support'; msg.textContent = String(e); }
 }
 enterBtn.addEventListener('click', async () => {
+  msg.textContent = '';
   initAudio();
   try {
     const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
@@ -996,33 +1272,27 @@ enterBtn.addEventListener('click', async () => {
     try {
       if (session.updateTargetFrameRate && session.supportedFrameRates) {
         const rates = Array.from(session.supportedFrameRates);
-        const want = rates.includes(90) ? 90 : Math.max(...rates);
-        session.updateTargetFrameRate(want).catch(() => {});
+        session.updateTargetFrameRate(rates.includes(90) ? 90 : Math.max(...rates)).catch(() => {});
       }
     } catch (e) {}
-    game.recenterIn = 15;              // wait for a stable head pose, then put the plate in front of you
-    openMenu();
+    game.recenterIn = 15;                         // wait for a steady head pose, then put the plate in front of you
     session.addEventListener('end', () => {
       scene.background = DESKTOP_BG;
+      drag.o = null; ui.dragging = false; ui.hovered = null;
+      if (game.mode === 'running' || game.mode === 'countdown') { game.mode = 'paused'; abortWindup(); }
       field.position.set(0, 0, 0); field.rotation.set(0, 0, 0);
-      openMenu(); game.placePanel = false; placeDesktopPanel();
+      headL.set(0, 0.95, 0.9); placePanel(); drawPanel();
     });
-  } catch (e) {
-    msg.textContent = 'Could not start mixed reality: ' + e.message;
-  }
+  } catch (e) { msg.textContent = 'Could not start MR: ' + e.message; }
 });
-function placeDesktopPanel() {
-  panel.position.set(0, 1.05, 0.05);
-  panel.lookAt(camera.position);
-}
 
-// ---------------------------------------------------------------- boot
+/* ============================== BOOT ============================== */
 updateZoneAid();
 idlePitcher();
 drawHud(null);
+placePanel();
 drawPanel();
-placeDesktopPanel();
-setupButton();
+checkSupport();
 </script>
 </body>
 </html>
