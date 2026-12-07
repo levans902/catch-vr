@@ -1,0 +1,973 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Backstop MR - Catcher Trainer</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #1b232c; color: #eef2f6; font-family: system-ui, -apple-system, Segoe UI, Roboto, sans-serif; overflow: hidden; }
+  #ui { position: fixed; left: 0; right: 0; bottom: 28px; text-align: center; z-index: 2; pointer-events: none; }
+  #enter { pointer-events: auto; font-size: 22px; font-weight: 800; letter-spacing: .5px; padding: 16px 30px; border-radius: 14px; border: 0; background: #e63946; color: #fff; cursor: pointer; box-shadow: 0 6px 24px rgba(0,0,0,.35); }
+  #enter:disabled { background: #555; cursor: default; }
+  #msg { margin-top: 10px; font-size: 14px; opacity: .85; }
+  #help { position: fixed; top: 12px; left: 14px; font-size: 13px; opacity: .7; z-index: 2; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<div id="help">Desktop preview: click the menu with the mouse · M = menu · Space = next pitch (On demand)</div>
+<div id="ui"><button id="enter">ENTER MIXED REALITY</button><div id="msg"></div></div>
+<script type="module">
+import * as THREE from 'three';
+
+// PHYSICS-BEGIN
+// Field coordinates (metres): origin = back tip of home plate on the floor.
+// +Z runs from the pitcher toward the catcher, +Y up, +X = catcher's right (1st-base side).
+const G = 9.80665, RHO = 1.2, BALL_R = 0.0366, BALL_M = 0.145, CD = 0.33;
+const KDRAG = 0.5 * RHO * Math.PI * BALL_R * BALL_R / BALL_M;
+const MPH = 0.44704, INCH = 0.0254, FT = 0.3048;
+const PLATE_FRONT_Z = -17 * INCH;      // strike zone is judged at the front of the plate
+const PFX_START_Z = -40 * FT;          // Statcast/PITCHf/x movement is measured from 40 ft
+
+const DISTANCES = {
+  MLB: { label: "MLB 60'6\"", rubber: 60.5 * FT },
+  LL:  { label: "Little League 46'", rubber: 46 * FT },
+};
+
+// Typical game fastball velocity (release speed, mph) and body/mechanics data per level.
+const LEVELS = {
+  MLB:     { label: 'MLB',     fb: 94, sd: 1.2, relH: 1.77, ext: 1.95, side: 0.60, spinK: 1.00, effK: 1.00, zone: [0.48, 1.05] },
+  College: { label: 'College', fb: 88, sd: 1.5, relH: 1.72, ext: 1.85, side: 0.55, spinK: 0.95, effK: 0.95, zone: [0.47, 1.02] },
+  HS:      { label: 'High School', fb: 80, sd: 1.8, relH: 1.65, ext: 1.75, side: 0.50, spinK: 0.91, effK: 0.88, zone: [0.45, 0.98] },
+  U15:     { label: 'U15',     fb: 72, sd: 1.8, relH: 1.55, ext: 1.60, side: 0.45, spinK: 0.88, effK: 0.82, zone: [0.42, 0.92] },
+  U13:     { label: 'U13',     fb: 63, sd: 1.8, relH: 1.42, ext: 1.45, side: 0.40, spinK: 0.85, effK: 0.76, zone: [0.38, 0.84] },
+  U11:     { label: 'U11',     fb: 52, sd: 1.8, relH: 1.28, ext: 1.25, side: 0.35, spinK: 0.82, effK: 0.70, zone: [0.33, 0.74] },
+};
+
+// MLB averages (right-handed pitcher). velo = fraction of fastball speed, bu = spin rpm per mph,
+// ivb/hb = induced vertical / horizontal break in inches (hb > 0 = arm side), Statcast-style.
+const PITCHES = {
+  FF: { name: '4-Seam Fastball', short: 'FASTBALL',  velo: 1.000, bu: 24.3, ivb: 16,  hb: 8 },
+  SI: { name: 'Sinker',          short: 'SINKER',    velo: 0.985, bu: 23.0, ivb: 8,   hb: 15 },
+  FC: { name: 'Cutter',          short: 'CUTTER',    velo: 0.950, bu: 27.0, ivb: 8,   hb: -3 },
+  SL: { name: 'Slider',          short: 'SLIDER',    velo: 0.905, bu: 28.5, ivb: 2,   hb: -6 },
+  ST: { name: 'Sweeper',         short: 'SWEEPER',   velo: 0.875, bu: 30.0, ivb: 1,   hb: -15 },
+  CU: { name: 'Curveball',       short: 'CURVEBALL', velo: 0.845, bu: 32.0, ivb: -10, hb: -9 },
+  CH: { name: 'Changeup',        short: 'CHANGEUP',  velo: 0.905, bu: 20.0, ivb: 6,   hb: 14 },
+  FS: { name: 'Splitter',        short: 'SPLITTER',  velo: 0.915, bu: 15.0, ivb: 3,   hb: 10 },
+  KN: { name: 'Knuckleball',     short: 'KNUCKLEBALL', velo: 0.780, bu: 2.5, ivb: 0, hb: 0, knuckle: true },
+};
+
+let LIFT_K = 1; // global lift scale, fitted so a 90%-active 4-seamer matches Statcast
+function liftCoef(S) { return S <= 0 ? 0 : LIFT_K / (2.32 + 0.4 / S); }
+
+// spin = { w: active spin rad/s, ax, ay, az: unit axis, flutter: null | {...} }
+function accel(p, v, spin, t, out, opts) {
+  const sp = Math.hypot(v[0], v[1], v[2]);
+  const d = KDRAG * CD * sp;
+  let ax = -d * v[0], ay = -d * v[1] - G, az = -d * v[2];
+  if (spin.w > 0 && sp > 1 && !(opts && opts.noSpin)) {
+    const Cl = liftCoef(BALL_R * spin.w / sp);
+    const f = KDRAG * Cl * sp;
+    ax += f * (spin.ay * v[2] - spin.az * v[1]);
+    ay += f * (spin.az * v[0] - spin.ax * v[2]);
+    az += f * (spin.ax * v[1] - spin.ay * v[0]);
+  }
+  const fl = spin.flutter;
+  if (fl && !(opts && (opts.noFlutter || opts.noSpin))) {
+    const k = (sp / fl.v0) * (sp / fl.v0);
+    ax += k * fl.A1 * Math.sin(6.2832 * fl.f1 * t + fl.p1);
+    ay += k * fl.A2 * Math.sin(6.2832 * fl.f2 * t + fl.p2);
+  }
+  out[0] = ax; out[1] = ay; out[2] = az;
+}
+
+const _a1 = [0, 0, 0], _a2 = [0, 0, 0], _pm = [0, 0, 0], _vm = [0, 0, 0];
+// One midpoint (RK2) step, in place.
+function stepBall(b, dt, opts) {
+  const p = b.p, v = b.v;
+  accel(p, v, b.spin, b.t, _a1, opts);
+  const h = dt * 0.5;
+  for (let i = 0; i < 3; i++) { _pm[i] = p[i] + v[i] * h; _vm[i] = v[i] + _a1[i] * h; }
+  accel(_pm, _vm, b.spin, b.t + h, _a2, opts);
+  for (let i = 0; i < 3; i++) { p[i] += _vm[i] * dt; v[i] += _a2[i] * dt; }
+  b.t += dt;
+}
+
+// Fly until the ball crosses plane z = zPlane (no ground). Returns interpolated state.
+function flyToZ(p0, v0, spin, zPlane, opts, t0) {
+  const b = { p: p0.slice(), v: v0.slice(), spin, t: t0 || 0 };
+  const dt = 0.001;
+  for (let n = 0; n < 6000; n++) {
+    const pz = b.p[2], px = b.p.slice(), pv = b.v.slice(), pt = b.t;
+    stepBall(b, dt, opts);
+    if (b.p[2] >= zPlane) {
+      const f = (zPlane - pz) / (b.p[2] - pz);
+      const P = [0, 0, 0], V = [0, 0, 0];
+      for (let i = 0; i < 3; i++) { P[i] = px[i] + (b.p[i] - px[i]) * f; V[i] = pv[i] + (b.v[i] - pv[i]) * f; }
+      return { p: P, v: V, t: pt + dt * f };
+    }
+  }
+  return null;
+}
+
+// Spin axis that produces Magnus movement in direction (mx, my) for a ball moving toward +Z.
+function spinFor(pitch, mph, spinK, hand, eff) {
+  const armX = hand === 'R' ? -1 : 1;         // arm side for RHP is the 3rd-base side (-X)
+  let mx = armX * pitch.hb, my = pitch.ivb;
+  const m = Math.hypot(mx, my) || 1; mx /= m; my /= m;
+  const rpm = pitch.bu * mph * spinK;
+  const total = rpm * 2 * Math.PI / 60;
+  return { w: total * eff, total, rpm, ax: -my, ay: mx, az: 0, flutter: null };
+}
+
+// Find the launch direction that puts the ball on target at the front of the plate.
+function aimPitch(rel, target, speed, spin) {
+  let sx = (target[0] - rel[0]) / (target[2] - rel[2]);
+  let sy = (target[1] - rel[1]) / (target[2] - rel[2]);
+  const dist = target[2] - rel[2];
+  let v0 = [0, 0, 0];
+  for (let it = 0; it < 8; it++) {
+    const n = Math.hypot(sx, sy, 1);
+    v0 = [speed * sx / n, speed * sy / n, speed / n];
+    const r = flyToZ(rel, v0, spin, target[2], { noFlutter: true });
+    const ex = target[0] - r.p[0], ey = target[1] - r.p[1];
+    if (Math.abs(ex) < 0.002 && Math.abs(ey) < 0.002) break;
+    sx += ex / dist; sy += ey / dist;
+  }
+  return v0;
+}
+
+// Statcast-style movement: deflection from 40 ft to the front of the plate vs a spinless ball.
+function measureBreak(rel, v0, spin) {
+  const at40 = flyToZ(rel, v0, spin, PFX_START_Z, {});
+  const withSpin = flyToZ(at40.p, at40.v, spin, PLATE_FRONT_Z, {}, at40.t);
+  const noSpin = flyToZ(at40.p, at40.v, spin, PLATE_FRONT_Z, { noSpin: true }, at40.t);
+  return {
+    dx: (withSpin.p[0] - noSpin.p[0]) / INCH,
+    dy: (withSpin.p[1] - noSpin.p[1]) / INCH,
+    plateSpeed: Math.hypot(...withSpin.v),
+    flight: withSpin.t,
+    cross: withSpin.p,
+  };
+}
+
+function releasePoint(levelKey, distKey, hand) {
+  const L = LEVELS[levelKey], D = DISTANCES[distKey];
+  return [hand === 'R' ? -L.side : L.side, L.relH, -(D.rubber - L.ext)];
+}
+
+// Calibrate spin efficiency per pitch so MLB break matches Statcast averages.
+function calibrate() {
+  const rel = releasePoint('MLB', 'MLB', 'R');
+  const target = [0, 0.75, PLATE_FRONT_Z];
+  const breakFor = (P, eff) => {
+    const mph = LEVELS.MLB.fb * P.velo;
+    const spin = spinFor(P, mph, 1, 'R', eff);
+    const v0 = aimPitch(rel, target, mph * MPH, spin);
+    const br = measureBreak(rel, v0, spin);
+    return Math.hypot(br.dx, br.dy);
+  };
+  const solve = (fn, want, lo, hi) => {
+    for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (fn(m) < want) lo = m; else hi = m; }
+    return (lo + hi) / 2;
+  };
+  const FF = PITCHES.FF;
+  FF.eff = 0.9;
+  LIFT_K = solve(k => { LIFT_K = k; return breakFor(FF, 0.9); }, Math.hypot(FF.ivb, FF.hb), 0.5, 4);
+  for (const key in PITCHES) {
+    const P = PITCHES[key];
+    if (P.knuckle) { P.eff = 0.1; continue; }
+    if (key === 'FF') continue;
+    P.eff = solve(e => breakFor(P, e), Math.hypot(P.ivb, P.hb), 0.02, 1.0);
+  }
+}
+
+function makeFlutter(rand, v0) {
+  const s = () => (rand() < 0.5 ? -1 : 1);
+  return {
+    v0,
+    A1: s() * (2.0 + rand() * 3.0), A2: s() * (1.5 + rand() * 2.5),
+    f1: 0.8 + rand() * 2.2, f2: 0.8 + rand() * 2.2,
+    p1: rand() * 6.2832, p2: rand() * 6.2832,
+  };
+}
+// PHYSICS-END
+
+calibrate();
+
+// ---------------------------------------------------------------- settings & stats
+const DEFAULTS = {
+  dist: 'MLB', level: 'HS', hand: 'R',
+  pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
+  loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
+  aidZone: false, aidCatch: false, aidInfo: true,
+};
+const S = JSON.parse(JSON.stringify(DEFAULTS));
+try {
+  const saved = JSON.parse(localStorage.getItem('backstopMR.settings') || 'null');
+  if (saved) { Object.assign(S, saved); S.pitches = Object.assign({}, DEFAULTS.pitches, saved.pitches || {}); }
+} catch (e) {}
+function saveSettings() { try { localStorage.setItem('backstopMR.settings', JSON.stringify(S)); } catch (e) {} }
+
+const CATCH_R = { S: 0.10, M: 0.14, L: 0.18 };
+const PACE_SEC = { AUTO5: 5, AUTO8: 8 };
+const stats = { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0 };
+let lastInfo = null;
+
+// ---------------------------------------------------------------- renderer / scene
+const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setClearColor(0x000000, 0);
+renderer.xr.enabled = true;
+renderer.xr.setReferenceSpaceType('local-floor');
+document.body.appendChild(renderer.domElement);
+
+const scene = new THREE.Scene();
+const DESKTOP_BG = new THREE.Color(0x2a3440);
+scene.background = DESKTOP_BG;
+const camera = new THREE.PerspectiveCamera(62, window.innerWidth / window.innerHeight, 0.02, 120);
+camera.position.set(0, 0.95, 0.9);
+camera.lookAt(0, 1.2, -18);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f99, 2.2));
+const sun = new THREE.DirectionalLight(0xffffff, 2.0);
+sun.position.set(3, 8, 5);
+scene.add(sun);
+
+window.addEventListener('resize', () => {
+  camera.aspect = window.innerWidth / window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+
+// Everything on the "field" lives in plate coordinates (see physics notes).
+const field = new THREE.Group();
+scene.add(field);
+
+// ---------------------------------------------------------------- home plate
+function makePlate() {
+  const w = 8.5 * INCH;
+  const shape = new THREE.Shape();           // shape-space y = -field z
+  shape.moveTo(0, 0); shape.lineTo(w, w); shape.lineTo(w, 2 * w); shape.lineTo(-w, 2 * w); shape.lineTo(-w, w); shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, { depth: 0.012, bevelEnabled: false });
+  geo.rotateX(-Math.PI / 2);                  // lies flat, back tip at origin, front edge at z = -17"
+  const g = new THREE.Group();
+  const top = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.55 }));
+  top.position.y = 0.004;
+  const rim = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0x222222, roughness: 0.9 }));
+  const k = 1.07; rim.scale.set(k, 0.8, k); rim.position.z = 0.264 * (k - 1);  // keep the rim centred on the plate
+  g.add(rim, top);
+  return g;
+}
+field.add(makePlate());
+
+// ---------------------------------------------------------------- strike zone aid
+const zoneLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fd1ff, transparent: true, opacity: 0.7 }));
+zoneLine.visible = false;
+field.add(zoneLine);
+function updateZoneAid() {
+  const [zb, zt] = LEVELS[S.level].zone;
+  const hx = 8.5 * INCH;
+  zoneLine.geometry.setFromPoints([
+    new THREE.Vector3(-hx, zb, PLATE_FRONT_Z), new THREE.Vector3(hx, zb, PLATE_FRONT_Z),
+    new THREE.Vector3(hx, zt, PLATE_FRONT_Z), new THREE.Vector3(-hx, zt, PLATE_FRONT_Z),
+  ]);
+  zoneLine.visible = S.aidZone;
+}
+
+// ---------------------------------------------------------------- baseball
+function makeBallTexture() {
+  const c = document.createElement('canvas');
+  c.width = 256; c.height = 128;
+  const x = c.getContext('2d');
+  x.fillStyle = '#f7f5ef'; x.fillRect(0, 0, 256, 128);
+  x.strokeStyle = '#c8102e'; x.lineWidth = 4;
+  for (const off of [0, Math.PI]) {           // two seam lobes, like a tennis-ball curve
+    x.beginPath();
+    for (let i = 0; i <= 256; i++) {
+      const py = 64 + 34 * Math.sin(2 * (i / 256) * Math.PI * 2 + off) * (off ? 1 : -1) * 0.9;
+      if (i === 0) x.moveTo(i, py); else x.lineTo(i, py);
+    }
+    x.stroke();
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+const ballTex = makeBallTexture();
+const ballMat = new THREE.MeshStandardMaterial({ map: ballTex, roughness: 0.6, emissive: 0x333333 });
+const ballMesh = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 24, 16), ballMat);
+ballMesh.visible = false;
+field.add(ballMesh);
+
+// ---------------------------------------------------------------- pitcher
+function buildPitcher() {
+  const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
+  const jersey = M(0xf4f4f4), pants = M(0xcfd3d8), navy = M(0x1d2b4f), skin = M(0xc98f6b), gloveM = M(0x6b3b1c), shoe = M(0x161616);
+  const root = new THREE.Group();
+  const J = {};
+  const grp = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
+  const limb = (parent, len, r, mat) => {
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 10), mat);
+    m.position.y = -len / 2; parent.add(m); return m;
+  };
+  J.pelvis = grp(root, 0, 0.98, 0);
+  J.pelvis.add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.21), pants));
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.22), navy); belt.position.y = 0.1; J.pelvis.add(belt);
+  J.spine = grp(J.pelvis, 0, 0.06, 0);
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), jersey);
+  torso.position.y = 0.27; torso.scale.set(1, 1, 0.72); J.spine.add(torso);
+  J.head = grp(J.spine, 0, 0.56, 0);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skin); head.position.y = 0.1; J.head.add(head);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), navy); cap.position.y = 0.12; J.head.add(cap);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.012, 16), navy); brim.position.set(0, 0.125, 0.085); brim.scale.set(1, 1, 0.75); J.head.add(brim);
+  // throwing arm (right for RHP; mirrored for LHP)
+  J.shR = grp(J.spine, -0.21, 0.47, 0); limb(J.shR, 0.30, 0.055, jersey);
+  J.elR = grp(J.shR, 0, -0.30, 0); limb(J.elR, 0.27, 0.045, skin);
+  J.hR = grp(J.elR, 0, -0.28, 0);
+  J.hR.add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), skin));
+  const handBall = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
+  handBall.position.set(0, -0.05, 0.02); J.hR.add(handBall);
+  // glove arm
+  J.shL = grp(J.spine, 0.21, 0.47, 0); limb(J.shL, 0.30, 0.055, jersey);
+  J.elL = grp(J.shL, 0, -0.30, 0); limb(J.elL, 0.27, 0.045, skin);
+  J.hL = grp(J.elL, 0, -0.28, 0);
+  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.18, 0.08), gloveM); glove.position.y = -0.06; J.hL.add(glove);
+  // legs
+  for (const side of ['R', 'L']) {
+    const x = side === 'R' ? -0.1 : 0.1;
+    const hip = J['hip' + side] = grp(J.pelvis, x, -0.05, 0); limb(hip, 0.45, 0.075, pants);
+    const knee = J['kn' + side] = grp(hip, 0, -0.45, 0); limb(knee, 0.42, 0.058, navy);
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.26), shoe); foot.position.set(0, -0.44, 0.07); knee.add(foot);
+  }
+  return { root, J, handBall };
+}
+
+// Keyframes for a right-hander (the whole rig is mirrored for lefties). Times in seconds.
+const POSE_SET = { rz: 0, py: 0.98, pry: -1.25, sx: 0.05, sy: 0.2, rsx: -0.5, rsz: 0.35, rex: -1.7, rez: 0, lsx: -0.5, lsz: -0.35, lex: -1.7, lhx: 0, lhz: 0, lkx: 0, rhx: 0, rkx: 0 };
+const KEYS = [
+  [0.00, POSE_SET],
+  [0.45, POSE_SET],
+  [0.95, { rz: 0, py: 0.98, pry: -1.45, sx: -0.05, sy: 0.2, rsx: -0.7, rsz: 0.3, rex: -1.8, rez: 0, lsx: -0.7, lsz: -0.3, lex: -1.8, lhx: -1.45, lhz: 0, lkx: 1.7, rhx: 0, rkx: 0.1 }],
+  [1.30, { rz: 0.75, py: 0.84, pry: -0.9, sx: 0.15, sy: 0.1, rsx: 0.35, rsz: -1.45, rex: 0, rez: -1.5, lsx: -1.4, lsz: -0.2, lex: -0.3, lhx: -0.6, lhz: 0, lkx: 0.3, rhx: 0.5, rkx: 0.5 }],
+  [1.45, { rz: 0.85, py: 0.86, pry: 0.05, sx: 0.35, sy: 0.35, rsx: -2.75, rsz: -0.35, rex: -0.1, rez: 0, lsx: -0.7, lsz: 0.15, lex: -1.9, lhx: -0.5, lhz: 0, lkx: 0.15, rhx: 0.5, rkx: 0.3 }],
+  [1.85, { rz: 0.9, py: 0.78, pry: 0.35, sx: 0.85, sy: 0.4, rsx: -0.5, rsz: 0.65, rex: -0.5, rez: 0, lsx: -0.4, lsz: 0.25, lex: -1.6, lhx: -0.75, lhz: 0, lkx: 0.35, rhx: 1.1, rkx: 1.3 }],
+  [2.60, { rz: 0.6, py: 0.9, pry: 0, sx: 0.25, sy: 0, rsx: -0.3, rsz: 0.2, rex: -0.9, rez: 0, lsx: -0.5, lsz: -0.2, lex: -1.4, lhx: -0.25, lhz: 0, lkx: 0.4, rhx: 0.2, rkx: 0.4 }],
+  [3.60, POSE_SET],
+];
+const T_RELEASE = 1.45, T_CYCLE = 3.6;
+const _pose = Object.assign({}, POSE_SET);
+function poseAt(t) {
+  if (t <= 0) return POSE_SET;
+  for (let i = 0; i < KEYS.length - 1; i++) {
+    const [t0, a] = KEYS[i], [t1, b] = KEYS[i + 1];
+    if (t <= t1) {
+      let f = (t - t0) / (t1 - t0);
+      if (t0 !== 1.30) f = f * f * (3 - 2 * f); // whip phase stays linear
+      for (const k in a) _pose[k] = a[k] + (b[k] - a[k]) * f;
+      return _pose;
+    }
+  }
+  return POSE_SET;
+}
+function applyPose(rig, P) {
+  const J = rig.J;
+  rig.root.position.z = P.rz;
+  J.pelvis.position.y = P.py;
+  J.pelvis.rotation.y = P.pry;
+  J.spine.rotation.set(P.sx, P.sy, 0);
+  J.shR.rotation.set(P.rsx, 0, P.rsz);
+  J.elR.rotation.set(P.rex, 0, P.rez);
+  J.shL.rotation.set(P.lsx, 0, P.lsz);
+  J.elL.rotation.set(P.lex, 0, 0);
+  J.hipL.rotation.set(P.lhx, 0, P.lhz);
+  J.knL.rotation.set(P.lkx, 0, 0);
+  J.hipR.rotation.set(P.rhx, 0, 0);
+  J.knR.rotation.set(P.rkx, 0, 0);
+}
+
+const rig = buildPitcher();
+const pitcher = new THREE.Group();
+pitcher.add(rig.root);
+field.add(pitcher);
+
+// Where is the throwing hand at the release keyframe (unscaled rig, right-hander)?
+const HAND_AT_RELEASE = (() => {
+  applyPose(rig, poseAt(T_RELEASE));
+  rig.root.updateMatrixWorld(true);
+  const v = new THREE.Vector3();
+  rig.J.hR.getWorldPosition(v); // pitcher group is still identity here
+  applyPose(rig, POSE_SET);
+  return v;
+})();
+
+// Scale/mirror/place the pitcher so his hand is exactly at the physics release point.
+function placePitcher(hand, rel) {
+  const s = rel[1] / HAND_AT_RELEASE.y;
+  const sx = hand === 'R' ? s : -s;
+  pitcher.scale.set(sx, s, s);
+  pitcher.position.set(rel[0] - sx * HAND_AT_RELEASE.x, 0, rel[2] - s * HAND_AT_RELEASE.z);
+  hud.position.set(pitcher.position.x, s * 1.85 + 0.75, pitcher.position.z - 0.5);
+}
+
+// ---------------------------------------------------------------- text helpers
+function rrect(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath();
+}
+
+// HUD floating above the pitcher
+const hudCanvas = document.createElement('canvas'); hudCanvas.width = 1024; hudCanvas.height = 300;
+const hudCtx = hudCanvas.getContext('2d');
+const hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace;
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6 * 300 / 1024), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthWrite: false }));
+field.add(hud);
+function drawHud(line1, line2, color) {
+  const c = hudCtx;
+  c.clearRect(0, 0, 1024, 300);
+  if (line1) {
+    c.fillStyle = 'rgba(10,14,20,0.55)'; rrect(c, 12, 12, 1000, 276, 40); c.fill();
+    c.textAlign = 'center'; c.textBaseline = 'middle';
+    const fit = (text, size) => { do { c.font = `bold ${size}px system-ui, sans-serif`; size -= 4; } while (c.measureText(text).width > 950 && size > 20); };
+    c.fillStyle = color || '#ffffff'; fit(line1, 112); c.fillText(line1, 512, line2 ? 100 : 150);
+    if (line2) { c.fillStyle = '#e8eef5'; fit(line2, 64); c.fillText(line2, 512, 222); }
+  }
+  hudTex.needsUpdate = true;
+}
+
+// ---------------------------------------------------------------- VR menu panel
+const PW = 1024, PH = 1500;
+const panelCanvas = document.createElement('canvas'); panelCanvas.width = PW; panelCanvas.height = PH;
+const pctx = panelCanvas.getContext('2d');
+const panelTex = new THREE.CanvasTexture(panelCanvas); panelTex.colorSpace = THREE.SRGBColorSpace;
+const PANEL_W = 0.62, PANEL_H = PANEL_W * PH / PW;
+const panel = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H), new THREE.MeshBasicMaterial({ map: panelTex, transparent: true }));
+scene.add(panel);
+const cursor = new THREE.Mesh(new THREE.CircleGeometry(0.006, 16), new THREE.MeshBasicMaterial({ color: 0xffd166, depthTest: false }));
+cursor.renderOrder = 10; cursor.visible = false; scene.add(cursor);
+let buttons = [];
+
+// Small floating MENU button used while pitching
+const mbCanvas = document.createElement('canvas'); mbCanvas.width = 256; mbCanvas.height = 110;
+(() => {
+  const c = mbCanvas.getContext('2d');
+  c.fillStyle = 'rgba(20,26,34,0.85)'; rrect(c, 4, 4, 248, 102, 26); c.fill();
+  c.strokeStyle = '#e63946'; c.lineWidth = 6; rrect(c, 4, 4, 248, 102, 26); c.stroke();
+  c.fillStyle = '#fff'; c.font = 'bold 54px system-ui, sans-serif'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('MENU', 128, 58);
+})();
+const mbTex = new THREE.CanvasTexture(mbCanvas); mbTex.colorSpace = THREE.SRGBColorSpace;
+const menuButton = new THREE.Mesh(new THREE.PlaneGeometry(0.16, 0.16 * 110 / 256), new THREE.MeshBasicMaterial({ map: mbTex, transparent: true }));
+menuButton.position.set(0.75, 0.3, 0.45);
+menuButton.rotation.set(-0.5, -0.5, 0, 'YXZ');
+menuButton.visible = false;
+field.add(menuButton);
+
+function drawPanel() {
+  const c = pctx;
+  buttons = [];
+  c.clearRect(0, 0, PW, PH);
+  c.fillStyle = 'rgba(16,21,28,0.94)'; rrect(c, 0, 0, PW, PH, 40); c.fill();
+  c.strokeStyle = '#e63946'; c.lineWidth = 6; rrect(c, 3, 3, PW - 6, PH - 6, 38); c.stroke();
+  c.textBaseline = 'middle';
+  c.fillStyle = '#ffffff'; c.font = 'bold 60px system-ui, sans-serif'; c.textAlign = 'left';
+  c.fillText('BACKSTOP', 40, 66);
+  c.fillStyle = '#e63946'; c.fillText('MR', 40 + c.measureText('BACKSTOP ').width, 66);
+  c.fillStyle = '#9fb0c2'; c.font = '28px system-ui, sans-serif'; c.textAlign = 'right';
+  c.fillText('catcher receiving trainer', PW - 40, 70);
+
+  const label = (y, text) => { c.fillStyle = '#9fb0c2'; c.font = 'bold 26px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText(text, 40, y); };
+  const button = (x, y, w, h, text, active, onClick, sub) => {
+    buttons.push({ x, y, w, h, onClick });
+    c.fillStyle = active ? '#e63946' : '#2a3542'; rrect(c, x, y, w, h, 16); c.fill();
+    c.fillStyle = active ? '#ffffff' : '#dbe4ee'; c.textAlign = 'center';
+    if (sub) {
+      c.font = 'bold 30px system-ui, sans-serif'; c.fillText(text, x + w / 2, y + h / 2 - 14);
+      c.font = '24px system-ui, sans-serif'; c.fillStyle = active ? '#ffe3e6' : '#8fa2b6'; c.fillText(sub, x + w / 2, y + h / 2 + 20);
+    } else {
+      c.font = 'bold 30px system-ui, sans-serif'; c.fillText(text, x + w / 2, y + h / 2 + 1);
+    }
+  };
+  const row = (y, h, items, gap = 14) => {
+    const w = (PW - 80 - gap * (items.length - 1)) / items.length;
+    items.forEach((it, i) => button(40 + i * (w + gap), y, w, h, it[0], it[1], it[2], it[3]));
+  };
+  const set = (k, v) => () => { S[k] = v; saveSettings(); onSettingsChanged(); };
+
+  label(140, 'PLATE DISTANCE');
+  row(162, 70, Object.keys(DISTANCES).map(k => [DISTANCES[k].label, S.dist === k, set('dist', k)]));
+
+  label(272, 'PITCHER LEVEL  (typical fastball velocity)');
+  row(294, 86, Object.keys(LEVELS).map(k => [k === 'HS' ? 'HS' : LEVELS[k].label, S.level === k, set('level', k), LEVELS[k].fb + ' mph']), 10);
+
+  label(420, 'PITCHER');
+  row(442, 70, [['Right-handed', S.hand === 'R', set('hand', 'R')], ['Left-handed', S.hand === 'L', set('hand', 'L')], ['Mix both', S.hand === 'MIX', set('hand', 'MIX')]]);
+
+  label(552, 'PITCH TYPES  (tap to toggle)');
+  const keys = Object.keys(PITCHES);
+  const tog = (k) => () => {
+    S.pitches[k] = !S.pitches[k];
+    if (!keys.some(q => S.pitches[q])) S.pitches.FF = true;
+    saveSettings(); drawPanel();
+  };
+  const allOn = keys.every(k => S.pitches[k]);
+  const allBtn = ['ALL', allOn, () => { const v = !allOn; keys.forEach(k => S.pitches[k] = v); if (!v) S.pitches.FF = true; saveSettings(); drawPanel(); }];
+  const names = { FF: '4-Seam', SI: 'Sinker', FC: 'Cutter', SL: 'Slider', ST: 'Sweeper', CU: 'Curve', CH: 'Change', FS: 'Splitter', KN: 'Knuckle' };
+  const items = keys.map(k => [names[k], !!S.pitches[k], tog(k)]).concat([allBtn]);
+  row(574, 70, items.slice(0, 5), 10);
+  row(654, 70, items.slice(5, 10), 10);
+
+  label(764, 'LOCATION');
+  row(786, 70, [['Strikes only', S.loc === 'STRIKES', set('loc', 'STRIKES')], ['Game mix', S.loc === 'MIXED', set('loc', 'MIXED')], ['Blocking drill', S.loc === 'BLOCK', set('loc', 'BLOCK')]]);
+
+  label(896, 'PACE');
+  row(918, 70, [['Every 5 s', S.pace === 'AUTO5', set('pace', 'AUTO5')], ['Every 8 s', S.pace === 'AUTO8', set('pace', 'AUTO8')], ['On demand', S.pace === 'DEMAND', set('pace', 'DEMAND')]]);
+
+  const half = (PW - 80 - 30) / 2, bw = (half - 20) / 3;
+  label(1028, 'MITT HAND'); c.fillText('CATCH SIZE', 40 + half + 30, 1028);
+  [['Left', 'L'], ['Right', 'R'], ['Either', 'ANY']].forEach((it, i) => button(40 + i * (bw + 10), 1050, bw, 70, it[0], S.mitt === it[1], set('mitt', it[1])));
+  [['Small', 'S'], ['Medium', 'M'], ['Large', 'L']].forEach((it, i) => button(40 + half + 30 + i * (bw + 10), 1050, bw, 70, it[0], S.catchSize === it[1], set('catchSize', it[1])));
+
+  label(1160, 'TRAINING AIDS  (off = only pitcher + plate drawn)');
+  const flip = (k) => () => { S[k] = !S[k]; saveSettings(); onSettingsChanged(); };
+  row(1182, 70, [['Strike zone', S.aidZone, flip('aidZone')], ['Catch zone', S.aidCatch, flip('aidCatch')], ['Pitch info', S.aidInfo, flip('aidInfo')]]);
+
+  // action buttons
+  const aw = (PW - 80 - 28) / 3;
+  buttons.push({ x: 40, y: 1290, w: aw * 1.4, h: 86, onClick: startPlay });
+  c.fillStyle = '#2ec27e'; rrect(c, 40, 1290, aw * 1.4, 86, 18); c.fill();
+  c.fillStyle = '#fff'; c.font = 'bold 40px system-ui, sans-serif'; c.textAlign = 'center';
+  c.fillText(game.started ? 'RESUME' : 'START', 40 + aw * 0.7, 1335);
+  const bx2 = 40 + aw * 1.4 + 14, bw2 = (PW - 40 - bx2 - 14) / 2;
+  button(bx2, 1290, bw2, 86, 'Recenter', false, () => { game.recenterIn = 1; }, 'plate in front');
+  button(bx2 + bw2 + 14, 1290, bw2, 86, 'Reset', false, () => { Object.assign(stats, { caught: 0, blocked: 0, missed: 0, streak: 0, best: 0 }); lastInfo = null; drawPanel(); }, 'stats');
+
+  const total = stats.caught + stats.blocked + stats.missed;
+  const pct = total ? Math.round(100 * (stats.caught + stats.blocked) / total) : 0;
+  c.textAlign = 'left'; c.fillStyle = '#ffffff'; c.font = 'bold 28px system-ui, sans-serif';
+  const fitP = (t, size, bold) => { do { c.font = `${bold ? 'bold ' : ''}${size}px system-ui, sans-serif`; size -= 2; } while (c.measureText(t).width > PW - 80 && size > 14); };
+  const statLine = `Caught ${stats.caught}  ·  Blocked/picked ${stats.blocked}  ·  Missed ${stats.missed}  ·  ${pct}%  ·  Streak ${stats.streak} (best ${stats.best})`;
+  fitP(statLine, 28, true);
+  c.fillText(statLine, 40, 1418);
+  c.fillStyle = '#9fb0c2';
+  const foot = lastInfo ? 'Last: ' + lastInfo : 'Face where you want the pitcher, then Recenter. Any face button (A/B/X/Y) = menu.';
+  fitP(foot, 25, false);
+  c.fillText(foot, 40, 1462);
+  panelTex.needsUpdate = true;
+}
+
+function onSettingsChanged() {
+  updateZoneAid();
+  if (game.phase !== 'windup') idlePitcher();
+  drawPanel();
+}
+
+// ---------------------------------------------------------------- audio
+let actx = null, noiseBuf = null;
+function initAudio() {
+  if (actx) { actx.resume && actx.resume(); return; }
+  try {
+    actx = new (window.AudioContext || window.webkitAudioContext)();
+    noiseBuf = actx.createBuffer(1, actx.sampleRate * 0.4, actx.sampleRate);
+    const d = noiseBuf.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  } catch (e) { actx = null; }
+}
+function noise(dur, type, freq, q, gain) {
+  if (!actx) return;
+  const t = actx.currentTime, src = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain();
+  src.buffer = noiseBuf; f.type = type; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  src.connect(f); f.connect(g); g.connect(actx.destination); src.start(t); src.stop(t + dur + 0.02);
+}
+function tone(freq, dur, gain) {
+  if (!actx) return;
+  const t = actx.currentTime, o = actx.createOscillator(), g = actx.createGain();
+  o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(freq * 0.5, t + dur);
+  g.gain.setValueAtTime(gain, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sndPop = () => { noise(0.07, 'bandpass', 1700, 0.9, 1.4); tone(140, 0.09, 0.8); };
+const sndMiss = () => { noise(0.18, 'lowpass', 350, 0.7, 0.5); };
+const sndBounce = () => { noise(0.05, 'bandpass', 700, 1.2, 0.5); };
+const sndRelease = () => { noise(0.12, 'highpass', 2500, 0.5, 0.08); };
+
+// ---------------------------------------------------------------- inputs (controllers + hands)
+const inputs = [0, 1].map((i) => {
+  const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
+  scene.add(ctrl, grip, hand);
+  const ray = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, -1)]),
+    new THREE.LineBasicMaterial({ color: 0xffd166, transparent: true, opacity: 0.8 }));
+  ray.visible = false; ctrl.add(ray);
+  const ring = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0x7fd1ff, wireframe: true, transparent: true, opacity: 0.35 }));
+  ring.visible = false; field.add(ring);
+  const o = { i, ctrl, grip, hand, ray, ring, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false };
+  ctrl.addEventListener('connected', (e) => { o.source = e.data; });
+  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; o.ring.visible = false; o.ray.visible = false; });
+  ctrl.addEventListener('select', () => onSelect(o));
+  return o;
+});
+
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _axis = new THREE.Vector3();
+function mittAllowed(o) {
+  if (S.mitt === 'ANY' || !o.source) return true;
+  return (S.mitt === 'L' && o.source.handedness === 'left') || (S.mitt === 'R' && o.source.handedness === 'right');
+}
+function updateCatchPoint(o) {
+  o.prev.copy(o.cur); o.prevValid = o.valid; o.valid = false;
+  const src = o.source;
+  if (src) {
+    if (src.hand) {
+      const w = o.hand.joints['wrist'], m = o.hand.joints['middle-finger-phalanx-proximal'];
+      if (w && m && w.visible !== false && m.visible !== false) {
+        w.getWorldPosition(_a); m.getWorldPosition(_b);
+        o.cur.lerpVectors(_a, _b, 0.55); o.valid = true;   // centre of the palm
+      }
+    } else if (o.grip.visible !== false) {
+      o.grip.getWorldPosition(o.cur); o.valid = true;      // grip = palm of the hand holding it
+    }
+  }
+  if (o.valid) field.worldToLocal(o.cur);
+  if (!o.prevValid) o.prev.copy(o.cur);
+  const show = o.valid && S.aidCatch && mittAllowed(o) && !game.menuOpen;
+  o.ring.visible = show;
+  if (show) { o.ring.position.copy(o.cur); o.ring.scale.setScalar(CATCH_R[S.catchSize]); }
+}
+
+// ---------------------------------------------------------------- ray picking
+const raycaster = new THREE.Raycaster();
+const _m4 = new THREE.Matrix4();
+function setRayFromController(o) {
+  _m4.identity().extractRotation(o.ctrl.matrixWorld);
+  raycaster.ray.origin.setFromMatrixPosition(o.ctrl.matrixWorld);
+  raycaster.ray.direction.set(0, 0, -1).applyMatrix4(_m4);
+}
+function pickPanel() {
+  if (!panel.visible) return null;
+  const hit = raycaster.intersectObject(panel, false)[0];
+  return hit || null;
+}
+function clickPanelAt(uv) {
+  const x = uv.x * PW, y = (1 - uv.y) * PH;
+  for (const b of buttons) if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) { initAudio(); b.onClick(); return true; }
+  return false;
+}
+function onSelect(o) {
+  if (!o.source) return;
+  setRayFromController(o);
+  if (game.menuOpen) { const h = pickPanel(); if (h) clickPanelAt(h.uv); return; }
+  if (menuButton.visible && raycaster.intersectObject(menuButton, false).length) { openMenu(); return; }
+  if (S.pace === 'DEMAND') requestPitch();
+}
+
+// Desktop mouse support
+renderer.domElement.addEventListener('pointerdown', (e) => {
+  if (renderer.xr.isPresenting) return;
+  initAudio();
+  const ndc = new THREE.Vector2((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1);
+  raycaster.setFromCamera(ndc, camera);
+  if (game.menuOpen) { const h = pickPanel(); if (h) clickPanelAt(h.uv); }
+  else if (raycaster.intersectObject(menuButton, false).length) openMenu();
+  else if (S.pace === 'DEMAND') requestPitch();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'm' || e.key === 'M') { game.menuOpen ? startPlay() : openMenu(); }
+  if (e.key === ' ') { e.preventDefault(); if (!game.menuOpen && S.pace === 'DEMAND') requestPitch(); }
+});
+
+// ---------------------------------------------------------------- game flow
+const game = { started: false, menuOpen: true, phase: 'wait', windupStart: 0, nextAt: 0, pitch: null, launched: false, ball: null, demand: false, recenterIn: 0, now: 0 };
+const headL = new THREE.Vector3(0, 0.95, 0.9);
+
+function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
+
+function pickTarget(key, L) {
+  const [zb, zt] = L.zone, hx = 8.5 * INCH, r = Math.random;
+  const breaking = ['CU', 'SL', 'ST', 'FS', 'CH', 'KN'].includes(key);
+  const dirtP = S.loc === 'BLOCK' ? 0.6 : S.loc === 'MIXED' ? (breaking ? 0.18 : 0.05) : 0;
+  if (r() < dirtP) return { x: (r() * 2 - 1) * 0.45, y: -0.05 - r() * 0.3, dirt: true };
+  let x, y;
+  if (S.loc === 'MIXED') { x = (r() * 2 - 1) * (hx + 0.18); y = zb - 0.18 + r() * (zt - zb + 0.36); }
+  else { x = (r() * 2 - 1) * (hx - 0.02); y = zb + 0.03 + r() * (zt - zb - 0.06); }
+  if (breaking || key === 'SI') y += (zb - y) * 0.35;            // pitchers keep soft stuff and sinkers down
+  return { x, y, dirt: false };
+}
+
+function makePitch() {
+  const keys = Object.keys(PITCHES).filter(k => S.pitches[k]);
+  if (!keys.length) keys.push('FF');
+  const key = keys[Math.floor(Math.random() * keys.length)];
+  const P = PITCHES[key], L = LEVELS[S.level];
+  const hand = S.hand === 'MIX' ? (Math.random() < 0.5 ? 'R' : 'L') : S.hand;
+  const fb = L.fb + gauss() * L.sd;
+  const mph = fb * P.velo * (1 + (Math.random() - 0.5) * 0.02);
+  const spin = spinFor(P, mph, L.spinK, hand, P.eff * L.effK);
+  // small pitch-to-pitch wobble in spin axis (about +/- 8 degrees)
+  const wob = (Math.random() - 0.5) * 0.28, cw = Math.cos(wob), sw = Math.sin(wob);
+  const ax = spin.ax * cw - spin.ay * sw, ay = spin.ax * sw + spin.ay * cw; spin.ax = ax; spin.ay = ay;
+  const rel = releasePoint(S.level, S.dist, hand);
+  const base = rel.slice();
+  rel[0] += (Math.random() - 0.5) * 0.06; rel[1] += (Math.random() - 0.5) * 0.05;
+  const tg = pickTarget(key, L);
+  const v0 = aimPitch(rel, [tg.x, tg.y, PLATE_FRONT_Z], mph * MPH, spin);
+  if (P.knuckle) spin.flutter = makeFlutter(Math.random, mph * MPH);
+  const br = measureBreak(rel, v0, spin);
+  return { key, P, hand, mph, spin, rel, base, v0, br, dirt: tg.dirt };
+}
+
+function idlePitcher() {
+  const hand = S.hand === 'L' ? 'L' : 'R';
+  placePitcher(hand, releasePoint(S.level, S.dist, hand));
+  applyPose(rig, POSE_SET);
+  rig.handBall.visible = true;
+}
+
+function requestPitch() {
+  if (game.phase === 'wait' && ballDone()) game.demand = true;
+}
+function ballDone() { const b = game.ball; return !b || (b.resolved && game.now - b.resolvedAt > 0.8); }
+
+function startWindup(now) {
+  game.pitch = makePitch();
+  placePitcher(game.pitch.hand, game.pitch.base);
+  game.phase = 'windup'; game.windupStart = now; game.launched = false;
+  rig.handBall.visible = true;
+  drawHud(null);
+}
+
+function launch(now) {
+  const p = game.pitch;
+  game.ball = { p: p.rel.slice(), v: p.v0.slice(), spin: p.spin, t: 0, bounced: 0, resolved: false, resolvedAt: 0, catcher: null, born: now, pitch: p, done: false };
+  _axis.set(p.spin.ax, p.spin.ay, p.spin.az);
+  ballMesh.position.set(p.rel[0], p.rel[1], p.rel[2]);
+  ballMesh.visible = true;
+  rig.handBall.visible = false;
+  game.launched = true;
+  sndRelease();
+}
+
+function describe(p) {
+  const armX = p.hand === 'R' ? -1 : 1;
+  const h = Math.round(p.br.dx * armX), v = Math.round(p.br.dy);
+  const hTxt = h === 0 ? '0" side' : `${Math.abs(h)}" ${h > 0 ? 'arm-side' : 'glove-side'}`;
+  const vTxt = `IVB ${v > 0 ? '+' : ''}${v}"`;
+  return {
+    head: `${p.P.short} ${Math.round(p.mph)} MPH`,
+    sub: p.P.knuckle ? `${p.hand}HP · flutter ${Math.round(Math.hypot(p.br.dx, p.br.dy))}" · ${Math.round(p.br.plateSpeed / MPH)} at plate`
+                     : `${p.hand}HP · ${vTxt}, ${hTxt} · ${Math.round(p.br.plateSpeed / MPH)} at plate`,
+  };
+}
+
+function resolve(result, o) {
+  const b = game.ball;
+  b.resolved = true; b.resolvedAt = game.now; b.result = result;
+  if (result === 'miss') { stats.missed++; stats.streak = 0; sndMiss(); }
+  else {
+    if (result === 'caught') stats.caught++; else stats.blocked++;
+    stats.streak++; stats.best = Math.max(stats.best, stats.streak);
+    sndPop();
+    b.catcher = o;
+    try { const ha = o.source && o.source.gamepad && o.source.gamepad.hapticActuators; if (ha && ha[0]) ha[0].pulse(1.0, 80); } catch (e) {}
+  }
+  const d = describe(b.pitch);
+  const resTxt = result === 'caught' ? 'CAUGHT' : result === 'blocked' ? 'PICKED IT' : 'MISSED';
+  const col = result === 'miss' ? '#ff6b6b' : '#5ef0a0';
+  if (S.aidInfo) drawHud(`${resTxt} · ${d.head}`, d.sub, col); else drawHud(resTxt, null, col);
+  lastInfo = `${b.pitch.P.name}, ${d.head.replace(b.pitch.P.short + ' ', '')} · ${d.sub} · ${resTxt.toLowerCase()}`;
+  if (game.menuOpen) drawPanel();
+}
+
+const SUB = 0.001;
+function updateBall(dt) {
+  const b = game.ball;
+  if (!b || b.done) return;
+  if (b.catcher) {
+    ballMesh.position.copy(b.catcher.cur);
+    if (game.now - b.resolvedAt > 0.5) { ballMesh.visible = false; b.done = true; }
+    return;
+  }
+  const n = Math.max(1, Math.ceil(dt / SUB)), h = dt / n;
+  const R = CATCH_R[S.catchSize] + BALL_R;
+  for (let k = 0; k < n; k++) {
+    stepBall(b, h);
+    const p = b.p, v = b.v;
+    if (p[1] < BALL_R && v[1] < 0) {          // ball in the dirt
+      p[1] = BALL_R;
+      v[1] = -0.42 * v[1];
+      v[0] = v[0] * 0.8 + (Math.random() - 0.5) * 1.6;
+      v[2] *= 0.75;
+      b.spin.w *= 0.2; b.spin.flutter = null;
+      if (Math.abs(v[1]) < 0.4) v[1] = 0;
+      if (b.bounced++ < 2) sndBounce();
+    }
+    if (!b.resolved) {
+      const f = (k + 1) / n;
+      for (const o of inputs) {
+        if (!o.valid || !mittAllowed(o)) continue;
+        const cx = o.prev.x + (o.cur.x - o.prev.x) * f, cy = o.prev.y + (o.cur.y - o.prev.y) * f, cz = o.prev.z + (o.cur.z - o.prev.z) * f;
+        const dx = p[0] - cx, dy = p[1] - cy, dz = p[2] - cz;
+        if (dx * dx + dy * dy + dz * dz < R * R) { resolve(b.bounced ? 'blocked' : 'caught', o); break; }
+      }
+      if (b.resolved) { ballMesh.position.copy(b.catcher.cur); return; }
+      if (p[2] > headL.z + 0.3 || b.t > 3.0) resolve('miss', null);
+    }
+  }
+  ballMesh.position.set(b.p[0], b.p[1], b.p[2]);
+  const spinVis = b.spin.total * (b.bounced ? 0.2 : 1);
+  ballMesh.quaternion.premultiply(_q.setFromAxisAngle(_axis, spinVis * dt));
+  if (b.resolved && (b.t > 4 || b.p[2] > headL.z + 6 || game.now - b.resolvedAt > 2)) { ballMesh.visible = false; b.done = true; }
+}
+
+function startPlay() {
+  initAudio();
+  game.menuOpen = false; panel.visible = false; cursor.visible = false;
+  for (const o of inputs) o.ray.visible = false;
+  menuButton.visible = true;
+  if (!game.started) { game.started = true; }
+  game.nextAt = game.now + 1.5;
+  if (game.phase !== 'windup') drawHud(S.pace === 'DEMAND' ? 'PINCH / TRIGGER FOR A PITCH' : 'GET SET...', null, '#ffffff');
+}
+function openMenu() {
+  game.menuOpen = true; menuButton.visible = false;
+  if (game.phase === 'windup' && !game.launched) { game.phase = 'wait'; idlePitcher(); }
+  game.placePanel = true;
+  drawPanel();
+  panel.visible = true;
+}
+
+const _hp = new THREE.Vector3(), _hd = new THREE.Vector3();
+function headPose() {
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  cam.getWorldPosition(_hp); cam.getWorldDirection(_hd);
+  return cam;
+}
+function placePanelInFront() {
+  headPose();
+  const yaw = Math.atan2(_hd.x, _hd.z);
+  panel.position.set(_hp.x + Math.sin(yaw) * 0.62, _hp.y - 0.12, _hp.z + Math.cos(yaw) * 0.62);
+  panel.lookAt(_hp.x, _hp.y - 0.12, _hp.z);
+}
+function recenter() {
+  if (!renderer.xr.isPresenting) return;
+  headPose();
+  const len = Math.hypot(_hd.x, _hd.z) || 1, dx = _hd.x / len, dz = _hd.z / len;
+  field.position.set(_hp.x + dx * 0.55, 0, _hp.z + dz * 0.55);
+  field.rotation.set(0, Math.atan2(-dx, -dz), 0);
+  field.updateMatrixWorld(true);
+}
+
+// ---------------------------------------------------------------- main loop
+let lastT = 0;
+renderer.setAnimationLoop((time) => {
+  const now = time / 1000;
+  let dt = lastT ? now - lastT : 0.016; lastT = now;
+  if (dt > 0.05) dt = 0.05;
+  game.now = now;
+
+  if (game.recenterIn > 0 && --game.recenterIn === 0) { recenter(); if (game.menuOpen) placePanelInFront(); }
+  if (game.placePanel) { game.placePanel = false; placePanelInFront(); }
+  field.updateMatrixWorld(true);
+
+  headPose();
+  headL.copy(_hp); field.worldToLocal(headL);
+
+  for (const o of inputs) {
+    updateCatchPoint(o);
+    // face buttons toggle the menu
+    const gp = o.source && o.source.gamepad;
+    if (gp) {
+      const pressed = !!((gp.buttons[4] && gp.buttons[4].pressed) || (gp.buttons[5] && gp.buttons[5].pressed));
+      if (pressed && !o.btn) { game.menuOpen ? startPlay() : openMenu(); }
+      o.btn = pressed;
+    }
+    o.ray.visible = game.menuOpen && !!o.source && renderer.xr.isPresenting;
+  }
+
+  // hover cursor on the panel
+  cursor.visible = false;
+  if (game.menuOpen && renderer.xr.isPresenting) {
+    for (const o of inputs) {
+      if (!o.source) continue;
+      setRayFromController(o);
+      const h = pickPanel();
+      if (h) {
+        cursor.visible = true; cursor.position.copy(h.point); cursor.quaternion.copy(panel.quaternion);
+        cursor.translateZ(0.002);
+        o.ray.scale.z = h.distance;
+      } else o.ray.scale.z = 1.5;
+    }
+  }
+
+  // pitching
+  if (game.started && !game.menuOpen && game.phase === 'wait' && ballDone()) {
+    if (S.pace === 'DEMAND') { if (game.demand) { game.demand = false; startWindup(now); } }
+    else if (now >= game.nextAt) startWindup(now);
+  }
+  if (game.phase === 'windup') {
+    const t = now - game.windupStart;
+    applyPose(rig, poseAt(t));
+    if (!game.launched && t >= T_RELEASE) launch(now);
+    if (t >= T_CYCLE) {
+      game.phase = 'wait';
+      applyPose(rig, POSE_SET); rig.handBall.visible = true;
+      game.nextAt = game.windupStart + (PACE_SEC[S.pace] || 8);
+    }
+  }
+  if (game.ball && !game.ball.done) {
+    updateBall(dt);
+    if (game.ball.resolved && S.pace !== 'DEMAND') game.nextAt = Math.max(game.nextAt, game.ball.resolvedAt + 1.2);
+  }
+
+  renderer.render(scene, camera);
+});
+
+// ---------------------------------------------------------------- XR session
+const enterBtn = document.getElementById('enter'), msg = document.getElementById('msg');
+async function setupButton() {
+  if (!navigator.xr) { enterBtn.disabled = true; msg.textContent = 'WebXR not available here. Open this page in the Meta Quest browser (desktop preview below).'; return; }
+  let ok = false;
+  try { ok = await navigator.xr.isSessionSupported('immersive-ar'); } catch (e) {}
+  if (!ok) { enterBtn.disabled = true; msg.textContent = 'Mixed reality (immersive-ar) not supported on this device. Use the Quest 3 browser.'; }
+}
+enterBtn.addEventListener('click', async () => {
+  initAudio();
+  try {
+    const session = await navigator.xr.requestSession('immersive-ar', { requiredFeatures: ['local-floor'], optionalFeatures: ['hand-tracking'] });
+    scene.background = null;
+    await renderer.xr.setSession(session);
+    try {
+      if (session.updateTargetFrameRate && session.supportedFrameRates) {
+        const rates = Array.from(session.supportedFrameRates);
+        const want = rates.includes(90) ? 90 : Math.max(...rates);
+        session.updateTargetFrameRate(want).catch(() => {});
+      }
+    } catch (e) {}
+    game.recenterIn = 15;              // wait for a stable head pose, then put the plate in front of you
+    openMenu();
+    session.addEventListener('end', () => {
+      scene.background = DESKTOP_BG;
+      field.position.set(0, 0, 0); field.rotation.set(0, 0, 0);
+      openMenu(); game.placePanel = false; placeDesktopPanel();
+    });
+  } catch (e) {
+    msg.textContent = 'Could not start mixed reality: ' + e.message;
+  }
+});
+function placeDesktopPanel() {
+  panel.position.set(0, 1.05, 0.05);
+  panel.lookAt(camera.position);
+}
+
+// ---------------------------------------------------------------- boot
+updateZoneAid();
+idlePitcher();
+drawHud(null);
+drawPanel();
+placeDesktopPanel();
+setupButton();
+</script>
+</body>
+</html>
