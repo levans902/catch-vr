@@ -203,7 +203,7 @@ const DEFAULTS = {
   dist: 'MLB', level: 'HS', hand: 'R',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
-  aidZone: false, aidCatch: false, aidInfo: true,
+  aidMitt: true, aidZone: false, aidCatch: false, aidInfo: true,
 };
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
@@ -531,9 +531,9 @@ function drawPanel() {
   [['Left', 'L'], ['Right', 'R'], ['Either', 'ANY']].forEach((it, i) => button(40 + i * (bw + 10), 1050, bw, 70, it[0], S.mitt === it[1], set('mitt', it[1])));
   [['Small', 'S'], ['Medium', 'M'], ['Large', 'L']].forEach((it, i) => button(40 + half + 30 + i * (bw + 10), 1050, bw, 70, it[0], S.catchSize === it[1], set('catchSize', it[1])));
 
-  label(1160, 'TRAINING AIDS  (off = only pitcher + plate drawn)');
+  label(1160, 'TRAINING AIDS');
   const flip = (k) => () => { S[k] = !S[k]; saveSettings(); onSettingsChanged(); };
-  row(1182, 70, [['Strike zone', S.aidZone, flip('aidZone')], ['Catch zone', S.aidCatch, flip('aidCatch')], ['Pitch info', S.aidInfo, flip('aidInfo')]]);
+  row(1182, 70, [['Virtual mitt', S.aidMitt, flip('aidMitt')], ['Strike zone', S.aidZone, flip('aidZone')], ['Catch zone', S.aidCatch, flip('aidCatch')], ['Pitch info', S.aidInfo, flip('aidInfo')]]);
 
   // action buttons
   const aw = (PW - 80 - 28) / 3;
@@ -595,6 +595,33 @@ const sndMiss = () => { noise(0.18, 'lowpass', 350, 0.7, 0.5); };
 const sndBounce = () => { noise(0.05, 'bandpass', 700, 1.2, 0.5); };
 const sndRelease = () => { noise(0.12, 'highpass', 2500, 0.5, 0.08); };
 
+// ---------------------------------------------------------------- virtual catcher's mitt
+// Local frame: origin = pocket / catch point, +Y = finger direction, +Z = pocket facing the ball.
+// Built as a left-hand mitt (thumb on -X); mirrored with scale.x = -1 for a right-hand mitt.
+function buildMitt() {
+  const g = new THREE.Group();
+  const leather = new THREE.MeshStandardMaterial({ color: 0x8a4a1c, roughness: 0.7 });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x2b170a, roughness: 0.8 });
+  const pocketM = new THREE.MeshStandardMaterial({ color: 0x5c2c0e, roughness: 0.9 });
+  const pad = new THREE.Mesh(new THREE.SphereGeometry(0.13, 28, 18), leather);
+  pad.scale.set(1, 1.08, 0.42); pad.position.set(0, 0.03, -0.035); g.add(pad);
+  const rim = new THREE.Mesh(new THREE.TorusGeometry(0.128, 0.017, 8, 40), dark);
+  rim.scale.set(1, 1.08, 1); rim.position.set(0, 0.03, -0.035); g.add(rim);
+  const pocket = new THREE.Mesh(new THREE.CircleGeometry(0.07, 28), pocketM);
+  pocket.position.set(0, 0.02, 0.021); g.add(pocket);
+  const thumb = new THREE.Mesh(new THREE.SphereGeometry(0.05, 16, 12), leather);
+  thumb.scale.set(0.75, 1.5, 0.7); thumb.position.set(-0.115, -0.01, -0.025); thumb.rotation.z = -0.35; g.add(thumb);
+  for (let i = 0; i < 7; i++) {                      // laces across the top of the mitt
+    const a = 0.5 + i * 0.35;
+    const l = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.03, 0.012), dark);
+    l.position.set(Math.cos(a) * 0.13, 0.03 + Math.sin(a) * 0.14, -0.02); l.rotation.z = a; g.add(l);
+  }
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.035, 0.05), dark);
+  strap.position.set(0, -0.12, -0.05); g.add(strap);
+  g.visible = false;
+  return g;
+}
+
 // ---------------------------------------------------------------- inputs (controllers + hands)
 const inputs = [0, 1].map((i) => {
   const ctrl = renderer.xr.getController(i), grip = renderer.xr.getControllerGrip(i), hand = renderer.xr.getHand(i);
@@ -604,14 +631,17 @@ const inputs = [0, 1].map((i) => {
   ray.visible = false; ctrl.add(ray);
   const ring = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0x7fd1ff, wireframe: true, transparent: true, opacity: 0.35 }));
   ring.visible = false; field.add(ring);
-  const o = { i, ctrl, grip, hand, ray, ring, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false };
-  ctrl.addEventListener('connected', (e) => { o.source = e.data; });
-  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; o.ring.visible = false; o.ray.visible = false; });
+  const mitt = buildMitt(); field.add(mitt);
+  const o = { i, ctrl, grip, hand, ray, ring, mitt, hasN: false, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false };
+  ctrl.addEventListener('connected', (e) => { o.source = e.data; o.mitt.scale.x = e.data.handedness === 'right' ? -1 : 1; });
+  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; o.ring.visible = false; o.ray.visible = false; o.mitt.visible = false; });
   ctrl.addEventListener('select', () => onSelect(o));
   return o;
 });
 
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _axis = new THREE.Vector3();
+const _f = new THREE.Vector3(), _n = new THREE.Vector3(), _x = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const _gq = new THREE.Quaternion(), _fq = new THREE.Quaternion(), _mx = new THREE.Matrix4();
 function mittAllowed(o) {
   if (S.mitt === 'ANY' || !o.source) return true;
   return (S.mitt === 'L' && o.source.handedness === 'left') || (S.mitt === 'R' && o.source.handedness === 'right');
@@ -625,12 +655,37 @@ function updateCatchPoint(o) {
       if (w && m && w.visible !== false && m.visible !== false) {
         w.getWorldPosition(_a); m.getWorldPosition(_b);
         o.cur.lerpVectors(_a, _b, 0.55); o.valid = true;   // centre of the palm
+        // mitt orientation: fingers = wrist -> middle knuckle, pocket = palm normal
+        const im = o.hand.joints['index-finger-metacarpal'], pm = o.hand.joints['pinky-finger-metacarpal'], mm = o.hand.joints['middle-finger-metacarpal'];
+        if (im && pm && mm) {
+          mm.getWorldPosition(_f).sub(_a);
+          im.getWorldPosition(_c); pm.getWorldPosition(_d); _c.sub(_d);
+          _n.crossVectors(_c, _f); if (src.handedness === 'left') _n.negate();
+          o.hasN = true;
+        } else { _f.set(0, 1, 0); o.hasN = false; }
       }
     } else if (o.grip.visible !== false) {
       o.grip.getWorldPosition(o.cur); o.valid = true;      // grip = palm of the hand holding it
+      o.grip.getWorldQuaternion(_gq);
+      _f.set(0, 0, -1).applyQuaternion(_gq);               // through the fist = mitt finger direction
+      o.hasN = false;
     }
   }
   if (o.valid) field.worldToLocal(o.cur);
+  const showMitt = o.valid && S.aidMitt && mittAllowed(o) && !game.menuOpen;
+  o.mitt.visible = showMitt;
+  if (showMitt) {
+    field.getWorldQuaternion(_fq).invert();
+    _f.applyQuaternion(_fq).normalize();
+    if (o.hasN) _n.applyQuaternion(_fq); else _n.set(0, 0, -1);   // controllers: pocket faces the pitcher
+    _n.addScaledVector(_f, -_n.dot(_f));
+    if (_n.lengthSq() < 1e-4) _n.set(0, 1, 0).addScaledVector(_f, -_f.y);
+    _n.normalize();
+    _x.crossVectors(_f, _n);
+    _mx.makeBasis(_x, _f, _n);
+    o.mitt.quaternion.setFromRotationMatrix(_mx);
+    o.mitt.position.copy(o.cur);
+  }
   if (!o.prevValid) o.prev.copy(o.cur);
   const show = o.valid && S.aidCatch && mittAllowed(o) && !game.menuOpen;
   o.ring.visible = show;
