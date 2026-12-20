@@ -307,10 +307,13 @@ const DEFAULTS = {
   dist: 'MLB', level: 'HS', hand: 'R', slot: 'TQ',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
+  fieldLane: 'KEYHOLE', battersEye: true,
   aidZone: false, aidCatch: false, aidInfo: true,
   theme: 'dark', sound: true, haptics: true, fade: true, countdown: true,
   panel: null,                       // where you dragged the menu (plate coordinates), or null = default spot
 };
+const LANE_KEYS = ['KEYHOLE', 'DIRT', 'GRASS', 'TURF', 'OFF'];
+const LANE_LABELS = { KEYHOLE: 'KEYHOLE', DIRT: 'ALL DIRT', GRASS: 'DARK GRASS', TURF: 'BULLPEN TURF', OFF: 'OFF' };
 const SAVE_KEY = 'backstopMR.settings';
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
@@ -321,6 +324,7 @@ try {
     if (!LEVELS[S.level]) S.level = DEFAULTS.level;
     if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
     if (S.slot !== 'MIX' && !ARM_SLOTS[S.slot]) S.slot = DEFAULTS.slot;
+    if (!LANE_KEYS.includes(S.fieldLane)) S.fieldLane = DEFAULTS.fieldLane;
     if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
     if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
   }
@@ -509,9 +513,269 @@ function makeMound(distKey) {
 }
 const mounds = { MLB: makeMound('MLB'), LL: makeMound('LL') };
 field.add(mounds.MLB, mounds.LL);
+
+/* ============================== FIELD LANE (CLASSIC DIAMOND) & BATTER'S EYE ============================== */
+const LANE_SPECS = {
+  MLB: { circleZ: -0.35, circleR: 1.82, laneW: 2.60, boxW: 1.04, boxFront: -1.24, boxBack: 0.44, catchW: 1.09, catchBack: 1.12, eyeW: 5.2, eyeH: 3.0 },
+  LL:  { circleZ: -0.30, circleR: 1.48, laneW: 2.00, boxW: 0.76, boxFront: -0.98, boxBack: 0.34, catchW: 0.92, catchBack: 0.92, eyeW: 3.0, eyeH: 2.45 },
+};
+
+function makeRunwayMaterial(style) {
+  const w = 512, h = 1024, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  let seed = 7331 + style.charCodeAt(0) * 97;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+  const drawGrass = (x0, gw, stripes, colA, colB) => {
+    const sh = h / stripes;
+    for (let i = 0; i < stripes; i++) {
+      x.fillStyle = (i & 1) ? colA : colB;
+      x.fillRect(x0, i * sh, gw, sh + 1);
+    }
+    for (let i = 0; i < 4200; i++) {
+      const px = x0 + rnd() * gw, py = rnd() * h;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,220,0.05)' : 'rgba(10,24,10,0.09)';
+      x.fillRect(px, py, 2, 2 + rnd() * 2);
+    }
+  };
+  const drawDirt = (x0, dw) => {
+    const g = x.createLinearGradient(x0, 0, x0 + dw, 0);
+    g.addColorStop(0.00, '#7c5132');
+    g.addColorStop(0.18, '#966541');
+    g.addColorStop(0.50, '#a06c46');
+    g.addColorStop(0.82, '#966541');
+    g.addColorStop(1.00, '#7c5132');
+    x.fillStyle = g; x.fillRect(x0, 0, dw, h);
+    for (let i = 0; i < 5000; i++) {
+      const px = x0 + rnd() * dw, py = rnd() * h, r = 1 + rnd() * 2;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,232,205,0.08)' : 'rgba(42,22,10,0.12)';
+      x.fillRect(px, py, r, r);
+    }
+  };
+
+  if (style === 'KEYHOLE') {
+    drawGrass(0, w, 12, '#2a4f25', '#22411e');
+    const dw = Math.round(w * 0.44), dx = Math.round((w - dw) / 2);
+    drawDirt(dx, dw);
+    // Crisp grass-to-dirt edge shadows
+    for (const ex of [dx, dx + dw]) {
+      const eg = x.createLinearGradient(ex - 10, 0, ex + 10, 0);
+      eg.addColorStop(0, 'rgba(18,34,15,0)'); eg.addColorStop(0.5, 'rgba(32,20,10,0.45)'); eg.addColorStop(1, 'rgba(18,34,15,0)');
+      x.fillStyle = eg; x.fillRect(ex - 10, 0, 20, h);
+    }
+  } else if (style === 'DIRT') {
+    drawDirt(0, w);
+    // Subtle darker center ball-tracking path
+    const cg = x.createLinearGradient(w * 0.25, 0, w * 0.75, 0);
+    cg.addColorStop(0, 'rgba(55,32,16,0)'); cg.addColorStop(0.5, 'rgba(55,32,16,0.22)'); cg.addColorStop(1, 'rgba(55,32,16,0)');
+    x.fillStyle = cg; x.fillRect(w * 0.25, 0, w * 0.5, h);
+  } else if (style === 'GRASS') {
+    drawGrass(0, w, 12, '#264a22', '#1d3b1a');
+  } else {
+    // BULLPEN TURF: deep synthetic indoor turf + crisp white sidelines & subtle distance ticks
+    drawGrass(0, w, 16, '#1a4227', '#163820');
+    x.fillStyle = 'rgba(242,246,248,0.82)';
+    x.fillRect(34, 0, 10, h); x.fillRect(w - 44, 0, 10, h);
+    x.fillStyle = 'rgba(242,246,248,0.22)';
+    for (let i = 1; i < 6; i++) { const y = (i / 6) * h; x.fillRect(48, y, 24, 5); x.fillRect(w - 72, y, 24, 5); }
+  }
+
+  // Softly feather the left and right outer edges into MR passthrough
+  x.globalCompositeOperation = 'destination-in';
+  const mask = x.createLinearGradient(0, 0, w, 0);
+  mask.addColorStop(0.00, 'rgba(0,0,0,0)');
+  mask.addColorStop(0.06, 'rgba(0,0,0,1)');
+  mask.addColorStop(0.94, 'rgba(0,0,0,1)');
+  mask.addColorStop(1.00, 'rgba(0,0,0,0)');
+  x.fillStyle = mask; x.fillRect(0, 0, w, h);
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.94, metalness: 0.0, transparent: true, depthWrite: false, envMapIntensity: 0.2 });
+}
+
+function makeHomeCircleMaterial(style, distKey) {
+  const sz = 1024, c = document.createElement('canvas'); c.width = sz; c.height = sz;
+  const x = c.getContext('2d'), sp = LANE_SPECS[distKey];
+  const R = sp.circleR, half = sz / 2;
+  const toX = (mx) => half + (mx / R) * half;
+  const toY = (mz) => half + ((mz - sp.circleZ) / R) * half;
+  const toPx = (m) => (m / R) * half;
+
+  let seed = 9001 + style.charCodeAt(0) * 53;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+
+  const fillDirt = () => {
+    const g = x.createRadialGradient(half, half, 40, half, half, half);
+    g.addColorStop(0.00, '#a6724b'); g.addColorStop(0.65, '#966541'); g.addColorStop(0.92, '#7d5233'); g.addColorStop(1.00, '#623f26');
+    x.fillStyle = g; x.fillRect(0, 0, sz, sz);
+    for (let i = 0; i < 6500; i++) {
+      const px = rnd() * sz, py = rnd() * sz, r = 1 + rnd() * 2.4;
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,232,205,0.08)' : 'rgba(42,22,10,0.12)';
+      x.fillRect(px, py, r, r);
+    }
+    // Subtle worn cleat areas in batter's boxes & catcher's crouch
+    const wear = (mx, mz, rx, ry) => {
+      const wg = x.createRadialGradient(toX(mx), toY(mz), 8, toX(mx), toY(mz), toPx(Math.max(rx, ry)));
+      wg.addColorStop(0, 'rgba(60,34,16,0.28)'); wg.addColorStop(1, 'rgba(60,34,16,0)');
+      x.fillStyle = wg; x.beginPath(); x.ellipse(toX(mx), toY(mz), toPx(rx), toPx(ry), 0, 0, Math.PI * 2); x.fill();
+    };
+    wear(-0.78, -0.35, 0.35, 0.55); wear(0.78, -0.35, 0.35, 0.55); wear(0, 0.62, 0.42, 0.36);
+  };
+  const fillGrass = (colA, colB) => {
+    const stripes = 8, sh = sz / stripes;
+    for (let i = 0; i < stripes; i++) { x.fillStyle = (i & 1) ? colA : colB; x.fillRect(0, i * sh, sz, sh + 1); }
+    for (let i = 0; i < 4500; i++) {
+      x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,220,0.05)' : 'rgba(10,24,10,0.09)';
+      x.fillRect(rnd() * sz, rnd() * sz, 2, 2 + rnd() * 2);
+    }
+  };
+
+  if (style === 'KEYHOLE' || style === 'DIRT') {
+    fillDirt();
+  } else if (style === 'GRASS') {
+    fillGrass('#264a22', '#1d3b1a');
+    // Subtle classic dirt cutout immediately around home plate
+    x.save();
+    x.beginPath(); x.arc(toX(0), toY(-0.22), toPx(0.68), 0, Math.PI * 2); x.clip();
+    fillDirt();
+    x.restore();
+  } else {
+    fillGrass('#1a4227', '#163820');
+  }
+
+  // Crisp slightly weathered baseball chalk: batter's boxes, catcher's box & 45-degree foul-line stubs
+  const chalkW = Math.max(5, toPx(0.045));
+  x.strokeStyle = style === 'TURF' ? 'rgba(244,248,250,0.88)' : 'rgba(245,244,238,0.84)';
+  x.lineWidth = chalkW; x.lineCap = 'square'; x.lineJoin = 'miter';
+  const boxInner = 8.5 * INCH + 6 * INCH;           // 6" off each side of home plate
+  for (const sgn of [-1, 1]) {
+    const bx0 = toX(sgn * boxInner), bx1 = toX(sgn * (boxInner + sp.boxW));
+    const by0 = toY(sp.boxFront), by1 = toY(sp.boxBack);
+    x.strokeRect(Math.min(bx0, bx1), by0, Math.abs(bx1 - bx0), by1 - by0);
+  }
+  // Catcher's box behind home plate
+  const cx0 = toX(-sp.catchW / 2), cx1 = toX(sp.catchW / 2), cy0 = toY(0.02), cy1 = toY(sp.catchBack);
+  x.beginPath();
+  x.moveTo(cx0, cy0); x.lineTo(cx0, cy1); x.lineTo(cx1, cy1); x.lineTo(cx1, cy0);
+  x.stroke();
+  // 45-degree foul-line stubs from the back point of home plate out toward 1st and 3rd base
+  const foulLen = R * 1.15;
+  x.beginPath();
+  x.moveTo(toX(0), toY(0)); x.lineTo(toX(foulLen * 0.707), toY(-foulLen * 0.707));
+  x.moveTo(toX(0), toY(0)); x.lineTo(toX(-foulLen * 0.707), toY(-foulLen * 0.707));
+  x.stroke();
+  // Subtle chalk speckle breakup so lines look dusted onto dirt/turf
+  if (style !== 'TURF') {
+    x.fillStyle = 'rgba(130,86,52,0.22)';
+    for (let i = 0; i < 500; i++) x.fillRect(rnd() * sz, rnd() * sz, 3, 3);
+  }
+
+  // Circular feathered alpha mask
+  x.globalCompositeOperation = 'destination-in';
+  const cm = x.createRadialGradient(half, half, half * 0.90, half, half, half);
+  cm.addColorStop(0.0, 'rgba(0,0,0,1)');
+  cm.addColorStop(0.92, 'rgba(0,0,0,1)');
+  cm.addColorStop(1.0, 'rgba(0,0,0,0)');
+  x.fillStyle = cm; x.beginPath(); x.arc(half, half, half, 0, Math.PI * 2); x.fill();
+
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return new THREE.MeshStandardMaterial({ map: t, roughness: 0.94, metalness: 0.0, transparent: true, depthWrite: false, envMapIntensity: 0.2 });
+}
+
+const runwayMats = {}, circleMats = { MLB: {}, LL: {} };
+for (const st of ['KEYHOLE', 'DIRT', 'GRASS', 'TURF']) {
+  runwayMats[st] = makeRunwayMaterial(st);
+  circleMats.MLB[st] = makeHomeCircleMaterial(st, 'MLB');
+  circleMats.LL[st] = makeHomeCircleMaterial(st, 'LL');
+}
+
+function makeFieldLane(distKey) {
+  const D = DISTANCES[distKey], sp = LANE_SPECS[distKey], g = new THREE.Group();
+  const zNear = sp.circleZ - sp.circleR + 0.14;
+  const zFar = D.centerZ + D.moundR - 0.16;
+  const len = Math.max(1, zNear - zFar);
+  const runway = new THREE.Mesh(new THREE.PlaneGeometry(sp.laneW, len), runwayMats.KEYHOLE);
+  runway.rotation.x = -Math.PI / 2;
+  runway.position.set(0, 0.0014, (zNear + zFar) / 2);
+  runway.receiveShadow = true; runway.renderOrder = -2;
+
+  const circle = new THREE.Mesh(new THREE.PlaneGeometry(sp.circleR * 2, sp.circleR * 2), circleMats[distKey].KEYHOLE);
+  circle.rotation.x = -Math.PI / 2;
+  circle.position.set(0, 0.0018, sp.circleZ);
+  circle.receiveShadow = true; circle.renderOrder = -1;
+
+  g.add(runway, circle);
+  g.userData = { runway, circle };
+  return g;
+}
+const fieldLanes = { MLB: makeFieldLane('MLB'), LL: makeFieldLane('LL') };
+field.add(fieldLanes.MLB, fieldLanes.LL);
+
+function makeBattersEyeTexture() {
+  const w = 512, h = 256, c = document.createElement('canvas'); c.width = w; c.height = h;
+  const x = c.getContext('2d');
+  const g = x.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0.00, '#13281c');
+  g.addColorStop(0.25, '#193525');
+  g.addColorStop(0.85, '#162f21');
+  g.addColorStop(1.00, '#102218');
+  x.fillStyle = g; x.fillRect(0, 0, w, h);
+  // Subtle vertical padded stadium wall panels
+  const panels = 10, pw = w / panels;
+  for (let i = 1; i < panels; i++) {
+    x.fillStyle = 'rgba(0,0,0,0.28)'; x.fillRect(i * pw - 1, 0, 2, h);
+    x.fillStyle = 'rgba(255,255,255,0.03)'; x.fillRect(i * pw + 1, 0, 1, h);
+  }
+  // Subtle matte grain
+  let seed = 5150;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  for (let i = 0; i < 3000; i++) {
+    x.fillStyle = rnd() < 0.5 ? 'rgba(255,255,255,0.025)' : 'rgba(0,0,0,0.04)';
+    x.fillRect(rnd() * w, rnd() * h, 2, 2);
+  }
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+  return t;
+}
+const eyeMat = new THREE.MeshStandardMaterial({ map: makeBattersEyeTexture(), roughness: 0.96, metalness: 0.0, envMapIntensity: 0.10 });
+const eyeFrameMat = new THREE.MeshStandardMaterial({ color: 0x1a222c, roughness: 0.72, metalness: 0.35, envMapIntensity: 0.4 });
+const eyeRailMat = new THREE.MeshStandardMaterial({ color: 0xd4a124, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.35 });
+
+function makeBattersEye(distKey) {
+  const D = DISTANCES[distKey], sp = LANE_SPECS[distKey], g = new THREE.Group();
+  const z = D.centerZ - D.moundR - 0.55;
+  const wall = new THREE.Mesh(new THREE.BoxGeometry(sp.eyeW, sp.eyeH, 0.08), eyeMat);
+  wall.position.set(0, sp.eyeH / 2, z);
+  const topRail = new THREE.Mesh(new THREE.BoxGeometry(sp.eyeW + 0.08, 0.08, 0.11), eyeRailMat);
+  topRail.position.set(0, sp.eyeH + 0.02, z);
+  const botBeam = new THREE.Mesh(new THREE.BoxGeometry(sp.eyeW + 0.08, 0.09, 0.11), eyeFrameMat);
+  botBeam.position.set(0, 0.045, z);
+  g.add(wall, topRail, botBeam);
+  for (const sx of [-1, 1]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.08, sp.eyeH + 0.08, 0.11), eyeFrameMat);
+    post.position.set(sx * (sp.eyeW / 2 + 0.02), sp.eyeH / 2, z);
+    g.add(post);
+  }
+  return g;
+}
+const battersEyes = { MLB: makeBattersEye('MLB'), LL: makeBattersEye('LL') };
+field.add(battersEyes.MLB, battersEyes.LL);
+
 function updateMound() {
   mounds.MLB.visible = S.dist === 'MLB';
   mounds.LL.visible = S.dist === 'LL';
+  const showLane = S.fieldLane !== 'OFF';
+  for (const dk of ['MLB', 'LL']) {
+    const fl = fieldLanes[dk];
+    fl.visible = showLane && S.dist === dk;
+    if (showLane) {
+      fl.userData.runway.material = runwayMats[S.fieldLane];
+      fl.userData.circle.material = circleMats[dk][S.fieldLane];
+    }
+    battersEyes[dk].visible = S.battersEye && S.dist === dk;
+  }
   const D = DISTANCES[S.dist];
   sun.target.position.set(0, 0.4, D.centerZ);
   sun.position.set(4.5, 9.5, D.centerZ + 5.5);
@@ -1297,6 +1561,8 @@ const flip = (k) => () => { S[k] = !S[k]; };
 const SETROWS = [
   { id: 'set_mitt',      title: 'MITT HAND',          sub: 'only this hand can catch the ball',           val: () => ({ L: 'LEFT', R: 'RIGHT', ANY: 'EITHER' })[S.mitt], act: cycle('mitt', ['L', 'R', 'ANY']) },
   { id: 'set_size',      title: 'CATCH SIZE',         sub: 'catch area around your palm or controller',   val: () => ({ S: 'SMALL  10 cm', M: 'MEDIUM  14 cm', L: 'LARGE  18 cm' })[S.catchSize], act: cycle('catchSize', ['S', 'M', 'L']) },
+  { id: 'set_lane',      title: 'FIELD LANE',         sub: 'diamond keyhole lane & home-plate circle',    val: () => LANE_LABELS[S.fieldLane], act: cycle('fieldLane', LANE_KEYS) },
+  { id: 'set_eye',       title: "BATTER'S EYE",       sub: 'dark stadium backdrop behind the mound',      val: onoff('battersEye'), act: flip('battersEye') },
   { id: 'set_zone',      title: 'STRIKE ZONE',        sub: 'outline at the front of the plate',           val: onoff('aidZone'), act: flip('aidZone') },
   { id: 'set_czone',     title: 'CATCH ZONE',         sub: 'show your catch area as a faint sphere',      val: onoff('aidCatch'), act: flip('aidCatch') },
   { id: 'set_info',      title: 'PITCH INFO',         sub: 'speed and break above the pitcher',           val: onoff('aidInfo'), act: flip('aidInfo') },
@@ -1306,7 +1572,7 @@ const SETROWS = [
   { id: 'set_fade',      title: 'MENU AUTO-FADE',     sub: 'dims the menu while you catch',               val: onoff('fade'), act: flip('fade') },
   { id: 'set_countdown', title: 'START COUNTDOWN',     sub: '3, 2, 1 above the pitcher before you start',  val: onoff('countdown'), act: flip('countdown') },
 ];
-SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 120 + i * 58, w: 320, h: 50, label: r.val, show: onPage('settings') }));
+SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 112 + i * 52, w: 320, h: 44, label: r.val, show: onPage('settings') }));
 
 // pitch types page
 const PRESETS = [['preset_all', 'ALL', Object.keys(PITCHES)], ['preset_fast', 'FASTBALLS', ['FF', 'SI', 'FC']], ['preset_break', 'BREAKING', ['SL', 'ST', 'CU']], ['preset_off', 'OFF-SPEED', ['CH', 'FS', 'KN']]];
@@ -1432,13 +1698,13 @@ function drawPage() {
   if (ui.page === 'settings') {
     title('SETTINGS');
     SETROWS.forEach((r, i) => {
-      const y = 120 + i * 58;
-      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 22px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 16);
-      ctx.fillStyle = T.sub; ctx.font = '600 15px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 38);
+      const y = 112 + i * 52;
+      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 20px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 14);
+      ctx.fillStyle = T.sub; ctx.font = '600 14px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 34);
     });
-    drawLogo(66, 734, 1.0);
+    drawLogo(66, 762, 0.9);
     ctx.textAlign = 'left'; ctx.fillStyle = T.dim; ctx.font = '600 15px system-ui, sans-serif';
-    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 735);
+    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 763);
   } else if (ui.page === 'pitches') {
     title('PITCH TYPES');
     const n = Object.keys(PITCHES).filter(k => S.pitches[k]).length;
