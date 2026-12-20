@@ -18,8 +18,8 @@ There's nothing to install. The whole game is one `index.html` file, plus a few 
 
 ## Features
 
-- **Mixed reality (passthrough).** You stay in your real room. Only the pitcher, pitcher's mound, home plate and the ball are drawn, plus the menu.
-- **Regulation pitcher's mound** with pitching rubber, automatically switching between MLB (10" high, 18' diameter, 24" × 6" rubber) and Little League (6" high, 10' diameter, 18" × 4" rubber) dimensions, with the pitcher striding down the slope.
+- **Mixed reality (passthrough).** You stay in your real room. Only the pitcher, pitcher's mound, home plate, ball, menu, and optional field lane / batter's eye are drawn.
+- **Regulation pitcher's mound & optional ball-tracking lane** with pitching rubber, automatically switching between MLB (10" high, 18' diameter, 24" × 6" rubber) and Little League (6" high, 10' diameter, 18" × 4" rubber) dimensions. Includes a Classic Diamond-style floor lane (home-plate dirt circle with chalk batter's/catcher's boxes & foul stubs connected to the mound) in 4 styles (**Keyhole**, **All Dirt**, **Dark Grass**, **Bullpen Turf**, or **Off**) plus an optional dark-green **Batter's Eye** backdrop behind the mound for sharp ball contrast in mixed reality.
 - **Biomechanical pitching delivery & Statcast arm slots.** The pitcher uses a multi-phase delivery with hip–shoulder separation, shoulder layback (max external rotation), contralateral trunk tilt, glove tuck, braced lead leg, and eye-locked head tracking. Choose from **Overhand (~58°)**, **3/4 (~38°)**, **Low 3/4 (~22°)**, **Sidearm (~5°)**, or **Mix** right from the main menu—updating both the pitcher's mechanics and the ball's release point and spin-axis break.
 - **Start screen** that explains what the game trains. The in-game menu only appears after you enter mixed reality.
 - **Floating glass menu** in the same style as SickMitts VR. You can drag it anywhere and it remembers where you put it. It sits off to your right by default so it never blocks a pitch, and it dims while you catch.
@@ -38,7 +38,7 @@ There's nothing to install. The whole game is one `index.html` file, plus a few 
 - **Right-handed, left-handed or mixed pitchers.** Lefties are a true mirror image, with the release point and break reversed.
 - **Nine pitch types:** 4-seam fastball, sinker, cutter, slider, sweeper, curveball, changeup, splitter and knuckleball.
 - **Real ball flight:** gravity, air drag and spin (Magnus) forces are simulated every millisecond.
-- **Catch with a controller or your bare hand** (hand tracking).
+- **Catch with a controller or your bare hand** (hand tracking), with a sculpted 3D leather **catcher's mitt** that tracks your palm orientation, scales to your catch size, and pops/squeezes on catches. If you prefer catching with your bare real hand, turning **Catcher mitt** off automatically makes the field lane and Batter's Eye semi-transparent so your real hand remains visible through them.
 - **Blocking practice:** pitches in the dirt bounce for real. Catching one after the bounce counts as a "pick".
 - **Stats:** caught, picked, missed, catch %, current streak and best streak, plus a session summary with your catch rate for each pitch type.
 - **3-2-1 countdown** above the pitcher before you start (optional).
@@ -119,7 +119,10 @@ Tap any of the nine pitch cards to turn it on or off. Each card shows the pitch'
 | Setting | Choices | Default |
 |---|---|---|
 | Mitt hand | Left, Right, Either (only this hand can catch) | Left |
+| Catcher mitt | On / Off (3D leather mitt; Off fades lane & Batter's Eye so your real hand shows through) | On |
 | Catch size | Small 10 cm, Medium 14 cm, Large 18 cm | Medium |
+| Field lane | Keyhole, All Dirt, Dark Grass, Bullpen Turf, Off | Keyhole |
+| Batter's eye | On / Off (dark green stadium backdrop behind the mound) | On |
 | Strike zone | On / Off (outline at the front of the plate) | Off |
 | Catch zone | On / Off (faint sphere showing your catch area) | Off |
 | Pitch info | On / Off (speed and break above the pitcher) | On |
@@ -135,7 +138,7 @@ Shows your total, catch %, best streak, clean catches vs picks vs misses, and a 
 
 Your settings and the menu's position are saved in the browser and kept for next time.
 
-**Pitch info** puts a banner above the pitcher after every pitch. It shows the result, the pitch type, the release speed, the speed at the plate and how much the pitch broke (for example, `IVB +16", 8" arm-side`).
+**Pitch info** puts a banner above the pitcher after every pitch. It shows the result, the pitch type, the release speed, handedness & arm slot, the speed at the plate and how much the pitch broke (for example, `RHP 3/4 · IVB +16", 8" arm-side · 86 at plate`).
 
 ---
 
@@ -181,6 +184,7 @@ Each pitch is a physics simulation, not a canned animation:
 
   *IVB (induced vertical break) is how much the spin holds the ball up compared with a pitch thrown with no spin. A negative number means extra drop.*
 
+- **Arm slots:** the table above shows the **3/4 (~38°)** baseline. Selecting **Overhand (~58°)** gives a higher release with more vertical ride/drop; **Low 3/4 (~22°)** and **Sidearm (~5°)** lower and widen the release while tilting the spin axis toward heavier arm-side run and wider glove-side sweep.
 - **Youth levels** throw slower with less spin, so their pitches break less.
 - **Knuckleballs** get a random, changing flutter force on every pitch. They usually end up about 5" off line and sometimes close to a foot.
 - **Variation:** velocity, release point and spin direction change slightly from pitch to pitch, the way a real pitcher's do.
@@ -193,6 +197,7 @@ Each pitch is a physics simulation, not a canned animation:
 - **Clear a little floor space.** You only need room around your crouch. The pitcher appears "through" your walls, and that's expected.
 - **Recenter any time** the plate isn't where you want it.
 - **Start on Large catch size** with *Strikes only*, then move to *Game mix* and smaller catch sizes as you get better.
+- **For better ball visibility in bright rooms,** keep **Batter's eye** on and try **Dark Grass** or **Bullpen Turf** under **Settings → Field lane** (or set **Field lane** to **Off** for maximum passthrough).
 - **For receiving work,** turn on *Pitch info* and watch how each pitch type moves late.
 - **For blocking work,** pick *Blocking drill* and turn on curveballs and splitters.
 
@@ -215,6 +220,7 @@ The Quest uses the icons from `manifest.webmanifest`. After uploading the icon f
 | The button says mixed reality isn't supported | Use the Quest 3 browser and make sure the page loads over HTTPS. |
 | The pitcher is off to the side | Face the way you want him and press **RECENTER**. |
 | The plate is floating or sunk into the floor | Redo your Quest boundary / floor height, then restart the game. |
+| Ball is hard to track against bright walls or floors | Turn on **Batter's eye** and switch **Field lane** in Settings to **Dark Grass** or **Bullpen Turf** for maximum contrast. |
 | Catches feel early, late or missed | Try a larger **Catch size**, check that **Mitt hand** in Settings matches the hand you're catching with, and turn on **Catch zone** to see your catch area. |
 | I lost the menu | Press **MENU HOME** if you can see it. If you can't, exit and re-enter mixed reality, then press **RECENTER**. The menu follows the plate. |
 | The menu is in the way | Drag it by its background to wherever you like. It remembers the spot. |
@@ -230,6 +236,7 @@ The Quest uses the icons from `manifest.webmanifest`. After uploading the icon f
 - **Library:** [Three.js](https://threejs.org/) r160, loaded from the jsDelivr CDN through an import map, so the headset needs internet access.
 - **WebXR session:** `immersive-ar`, which requires `local-floor`. `hand-tracking` is optional. The game asks for 90 Hz where the headset supports it.
 - **Physics:** midpoint (RK2) integration with 1 ms steps, which also gives frame-accurate catch detection. Catch hits are tested along the path your hand travels between frames, so fast pitches can't skip through your hand.
+- **Rendering & procedural graphics:** ACES Filmic tone mapping, 3-point stadium lighting with a mound-scoped 1024×1024 `PCFSoftShadowMap`, a procedural PMREM environment map, a sculpted `LatheGeometry` pitcher rig with set-stance breathing and stride dirt puffs, and procedural canvas textures for fabric, leather, clay, grass, and chalk—all generated at boot with zero external assets.
 - **Menu:** drawn on a canvas texture at 1.5× resolution for sharp text. It is only redrawn when something changes, to keep the frame rate up.
 - **Coordinate system:** the origin is the back point of home plate. +Z points from the pitcher toward the catcher.
 

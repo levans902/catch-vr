@@ -307,7 +307,7 @@ const DEFAULTS = {
   dist: 'MLB', level: 'HS', hand: 'R', slot: 'TQ',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
-  fieldLane: 'KEYHOLE', battersEye: true,
+  showMitt: true, fieldLane: 'KEYHOLE', battersEye: true,
   aidZone: false, aidCatch: false, aidInfo: true,
   theme: 'dark', sound: true, haptics: true, fade: true, countdown: true,
   panel: null,                       // where you dragged the menu (plate coordinates), or null = default spot
@@ -739,9 +739,9 @@ function makeBattersEyeTexture() {
   t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
   return t;
 }
-const eyeMat = new THREE.MeshStandardMaterial({ map: makeBattersEyeTexture(), roughness: 0.96, metalness: 0.0, envMapIntensity: 0.10 });
-const eyeFrameMat = new THREE.MeshStandardMaterial({ color: 0x1a222c, roughness: 0.72, metalness: 0.35, envMapIntensity: 0.4 });
-const eyeRailMat = new THREE.MeshStandardMaterial({ color: 0xd4a124, roughness: 0.55, metalness: 0.1, envMapIntensity: 0.35 });
+const eyeMat = new THREE.MeshStandardMaterial({ map: makeBattersEyeTexture(), roughness: 0.96, metalness: 0.0, transparent: true, opacity: 1, envMapIntensity: 0.10 });
+const eyeFrameMat = new THREE.MeshStandardMaterial({ color: 0x1a222c, roughness: 0.72, metalness: 0.35, transparent: true, opacity: 1, envMapIntensity: 0.4 });
+const eyeRailMat = new THREE.MeshStandardMaterial({ color: 0xd4a124, roughness: 0.55, metalness: 0.1, transparent: true, opacity: 1, envMapIntensity: 0.35 });
 
 function makeBattersEye(distKey) {
   const D = DISTANCES[distKey], sp = LANE_SPECS[distKey], g = new THREE.Group();
@@ -767,12 +767,20 @@ function updateMound() {
   mounds.MLB.visible = S.dist === 'MLB';
   mounds.LL.visible = S.dist === 'LL';
   const showLane = S.fieldLane !== 'OFF';
+  // When the virtual catcher's mitt is OFF, automatically make the lane & batter's eye translucent so your real hand shows through
+  const laneAlpha = S.showMitt ? 1.0 : 0.48;
+  const eyeAlpha = S.showMitt ? 1.0 : 0.46;
+  eyeMat.opacity = eyeAlpha; eyeMat.depthWrite = S.showMitt;
+  eyeFrameMat.opacity = eyeAlpha; eyeFrameMat.depthWrite = S.showMitt;
+  eyeRailMat.opacity = eyeAlpha; eyeRailMat.depthWrite = S.showMitt;
   for (const dk of ['MLB', 'LL']) {
     const fl = fieldLanes[dk];
     fl.visible = showLane && S.dist === dk;
     if (showLane) {
-      fl.userData.runway.material = runwayMats[S.fieldLane];
-      fl.userData.circle.material = circleMats[dk][S.fieldLane];
+      const rm = runwayMats[S.fieldLane], cm = circleMats[dk][S.fieldLane];
+      rm.opacity = laneAlpha; cm.opacity = laneAlpha;
+      fl.userData.runway.material = rm;
+      fl.userData.circle.material = cm;
     }
     battersEyes[dk].visible = S.battersEye && S.dist === dk;
   }
@@ -1560,6 +1568,7 @@ const cycle = (k, vals) => () => { S[k] = vals[(vals.indexOf(S[k]) + 1) % vals.l
 const flip = (k) => () => { S[k] = !S[k]; };
 const SETROWS = [
   { id: 'set_mitt',      title: 'MITT HAND',          sub: 'only this hand can catch the ball',           val: () => ({ L: 'LEFT', R: 'RIGHT', ANY: 'EITHER' })[S.mitt], act: cycle('mitt', ['L', 'R', 'ANY']) },
+  { id: 'set_showmitt',  title: 'CATCHER MITT',       sub: '3D leather mitt (Off fades lane to show real hand)', val: onoff('showMitt'), act: flip('showMitt') },
   { id: 'set_size',      title: 'CATCH SIZE',         sub: 'catch area around your palm or controller',   val: () => ({ S: 'SMALL  10 cm', M: 'MEDIUM  14 cm', L: 'LARGE  18 cm' })[S.catchSize], act: cycle('catchSize', ['S', 'M', 'L']) },
   { id: 'set_lane',      title: 'FIELD LANE',         sub: 'diamond keyhole lane & home-plate circle',    val: () => LANE_LABELS[S.fieldLane], act: cycle('fieldLane', LANE_KEYS) },
   { id: 'set_eye',       title: "BATTER'S EYE",       sub: 'dark stadium backdrop behind the mound',      val: onoff('battersEye'), act: flip('battersEye') },
@@ -1572,7 +1581,7 @@ const SETROWS = [
   { id: 'set_fade',      title: 'MENU AUTO-FADE',     sub: 'dims the menu while you catch',               val: onoff('fade'), act: flip('fade') },
   { id: 'set_countdown', title: 'START COUNTDOWN',     sub: '3, 2, 1 above the pitcher before you start',  val: onoff('countdown'), act: flip('countdown') },
 ];
-SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 112 + i * 52, w: 320, h: 44, label: r.val, show: onPage('settings') }));
+SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 108 + i * 49, w: 320, h: 42, label: r.val, show: onPage('settings') }));
 
 // pitch types page
 const PRESETS = [['preset_all', 'ALL', Object.keys(PITCHES)], ['preset_fast', 'FASTBALLS', ['FF', 'SI', 'FC']], ['preset_break', 'BREAKING', ['SL', 'ST', 'CU']], ['preset_off', 'OFF-SPEED', ['CH', 'FS', 'KN']]];
@@ -1698,13 +1707,13 @@ function drawPage() {
   if (ui.page === 'settings') {
     title('SETTINGS');
     SETROWS.forEach((r, i) => {
-      const y = 112 + i * 52;
-      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 20px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 14);
-      ctx.fillStyle = T.sub; ctx.font = '600 14px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 34);
+      const y = 108 + i * 49;
+      ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 19px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 13);
+      ctx.fillStyle = T.sub; ctx.font = '600 13.5px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 32);
     });
-    drawLogo(66, 762, 0.9);
+    drawLogo(66, 766, 0.88);
     ctx.textAlign = 'left'; ctx.fillStyle = T.dim; ctx.font = '600 15px system-ui, sans-serif';
-    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 763);
+    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 767);
   } else if (ui.page === 'pitches') {
     title('PITCH TYPES');
     const n = Object.keys(PITCHES).filter(k => S.pitches[k]).length;
@@ -1827,6 +1836,173 @@ function pressButton(id) {
 const soundFor = (id) => id === 'toggle' ? (game.mode === 'running' || game.mode === 'countdown' ? 'start' : 'stop')
   : (id.startsWith('set_') || id.startsWith('pt_') || id.startsWith('preset_')) ? 'toggle' : 'click';
 
+/* ============================== VIRTUAL CATCHER'S MITT ============================== */
+function makeCatcherMittTextures(isRight) {
+  const sz = 512;
+  const makeRng = (s) => () => { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; };
+  const c = document.createElement('canvas'); c.width = sz; c.height = sz;
+  const x = c.getContext('2d'), h = sz / 2;
+  // Rich broken-in saddle-tan leather radial gradient: dark oiled sweet-spot pocket -> warm tan padded rim
+  const g = x.createRadialGradient(h, h + 6, 16, h, h, h);
+  g.addColorStop(0.00, '#44200a');
+  g.addColorStop(0.28, '#5a2b0e');
+  g.addColorStop(0.56, '#7f431b');
+  g.addColorStop(0.78, '#a45d2a');
+  g.addColorStop(0.92, '#915022');
+  g.addColorStop(1.00, '#6a3816');
+  x.fillStyle = g; x.fillRect(0, 0, sz, sz);
+
+  // Pebbled leather grain
+  const rnd = makeRng(8088);
+  for (let i = 0; i < 6000; i++) {
+    const px = rnd() * sz, py = rnd() * sz, r = 1 + rnd() * 2.4;
+    x.fillStyle = rnd() < 0.5 ? 'rgba(220,148,86,0.10)' : 'rgba(28,11,3,0.14)';
+    x.beginPath(); x.arc(px, py, r, 0, Math.PI * 2); x.fill();
+  }
+
+  // Subtle broken-in pocket hinge crease lines radiating from the heel
+  const sgn = isRight ? 1 : -1;
+  x.strokeStyle = 'rgba(26,10,2,0.34)'; x.lineWidth = 4; x.lineCap = 'round';
+  x.beginPath(); x.moveTo(h - sgn * 18, h + 135); x.quadraticCurveTo(h + sgn * 12, h + 15, h + sgn * 64, h - 108); x.stroke();
+  x.lineWidth = 2.5;
+  x.beginPath(); x.moveTo(h + sgn * 28, h + 130); x.quadraticCurveTo(h + sgn * 8, h + 20, h - sgn * 55, h - 98); x.stroke();
+
+  // Subtle concentric sweet-spot break-in ring + heel pad stitch arc
+  x.strokeStyle = 'rgba(22,8,2,0.22)'; x.lineWidth = 3;
+  x.beginPath(); x.arc(h, h + 4, 82, 0, Math.PI * 2); x.stroke();
+  x.strokeStyle = 'rgba(218,170,114,0.65)'; x.lineWidth = 3.5; x.setLineDash([7, 9]);
+  x.beginPath(); x.arc(h, h + 28, 178, 0.25 * Math.PI, 0.75 * Math.PI); x.stroke();
+  // Perimeter rawhide stitch ring around the rolled outer pad
+  x.strokeStyle = 'rgba(214,164,104,0.72)'; x.lineWidth = 5; x.setLineDash([8, 11]);
+  x.beginPath(); x.arc(h, h, 224, 0, Math.PI * 2); x.stroke();
+  x.setLineDash([]);
+
+  // Dark oiled one-piece web accent in the upper-thumb quadrant
+  const wx = h + sgn * 102, wy = h - 102;
+  const wg = x.createRadialGradient(wx, wy, 6, wx, wy, 64);
+  wg.addColorStop(0, 'rgba(42,18,6,0.68)'); wg.addColorStop(1, 'rgba(42,18,6,0)');
+  x.fillStyle = wg; x.beginPath(); x.arc(wx, wy, 64, 0, Math.PI * 2); x.fill();
+  x.strokeStyle = 'rgba(218,170,114,0.82)'; x.lineWidth = 4;
+  for (let i = -2; i <= 2; i++) {
+    const ox = wx + i * 11 * (-sgn * 0.7), oy = wy + i * 11 * 0.7;
+    x.beginPath(); x.moveTo(ox - sgn * 14, oy - 14); x.lineTo(ox + sgn * 14, oy + 14); x.stroke();
+  }
+
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 4;
+
+  // Matching leather pebble bump map
+  const bc = document.createElement('canvas'); bc.width = 256; bc.height = 256;
+  const bx = bc.getContext('2d');
+  bx.fillStyle = '#808080'; bx.fillRect(0, 0, 256, 256);
+  const brnd = makeRng(8088);
+  for (let i = 0; i < 3600; i++) {
+    bx.fillStyle = brnd() < 0.5 ? '#aeaeae' : '#545454';
+    bx.beginPath(); bx.arc(brnd() * 256, brnd() * 256, 1 + brnd() * 2.2, 0, Math.PI * 2); bx.fill();
+  }
+  const bump = new THREE.CanvasTexture(bc);
+  return { map, bump };
+}
+
+// Continuous sculpted closed-perimeter 33.5" catcher's mitt (local +Z = open pocket, +Y = top, -X = left thumb / +X = right thumb)
+function makeCatcherMitt(isRight) {
+  const g = new THREE.Group();
+  const { map, bump } = makeCatcherMittTextures(isRight);
+  const leatherMat = new THREE.MeshStandardMaterial({ map, bumpMap: bump, bumpScale: 0.004, roughness: 0.62, metalness: 0.03, envMapIntensity: 0.60 });
+  const backMat = new THREE.MeshStandardMaterial({ color: 0x7c431c, bumpMap: bump, bumpScale: 0.004, roughness: 0.68, metalness: 0.03, envMapIntensity: 0.52 });
+  const laceMat = new THREE.MeshStandardMaterial({ color: 0xcfa068, roughness: 0.72, envMapIntensity: 0.35 });
+  const webMat = new THREE.MeshStandardMaterial({ color: 0x562a0f, bumpMap: bump, bumpScale: 0.005, roughness: 0.68, envMapIntensity: 0.48 });
+
+  const R = 0.132;                                    // realistic ~26.4 cm catcher's mitt diameter
+  const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
+  const thThumb = isRight ? 0.10 : Math.PI - 0.10;
+  const thWeb = isRight ? 0.80 : Math.PI - 0.80;
+  const thHeel = -Math.PI / 2;
+
+  const rimShape = (th) => {
+    const web = Math.exp(-Math.pow(angDiff(th, thWeb) / 0.32, 2));
+    const heel = Math.exp(-Math.pow(angDiff(th, thHeel) / 0.58, 2));
+    const thumb = Math.exp(-Math.pow(angDiff(th, thThumb) / 0.55, 2));
+    const r = R * (1.0 + 0.04 * Math.sin(th) - 0.12 * web - 0.10 * heel);
+    const pad = 1.0 + 0.30 * thumb + 0.24 * heel - 0.36 * web;
+    return { r, pad, web };
+  };
+
+  // Continuous closed cross-section from pocket center -> concave bowl -> thick rolled rim -> convex leather back
+  const prof = [
+    [0.00, -0.022], [0.22, -0.020], [0.46, -0.012], [0.68, 0.004],
+    [0.82, 0.024],  [0.92, 0.036],  [0.99, 0.027],  [1.00, 0.010],
+    [0.95, -0.010], [0.82, -0.028], [0.58, -0.042], [0.28, -0.049], [0.00, -0.051],
+  ];
+  const nu = 44, nv = prof.length - 1;
+  const pos = [], uv = [], idx = [];
+  for (let iv = 0; iv <= nv; iv++) {
+    const [rho, zBase] = prof[iv];
+    const isRim = iv >= 3 && iv <= 8;
+    for (let iu = 0; iu <= nu; iu++) {
+      const th = (iu / nu) * Math.PI * 2;
+      const { r, pad } = rimShape(th);
+      const px = Math.cos(th) * r * rho;
+      const py = Math.sin(th) * r * rho * 1.03;
+      // Thick crescent rim padding + natural subtle vertical cupping
+      let pz = zBase > 0 ? zBase * pad : zBase * (isRim ? (0.85 + 0.15 * pad) : 1.0);
+      pz += 0.012 * Math.pow(py / R, 2) * rho;
+      pos.push(px, py, pz);
+      uv.push(0.5 + px / (2.15 * R), 0.5 + py / (2.15 * R));
+    }
+  }
+  const st = nu + 1;
+  for (let iv = 0; iv < nv; iv++) for (let iu = 0; iu < nu; iu++) {
+    const a00 = iv * st + iu, a10 = a00 + 1, a01 = a00 + st, a11 = a01 + 1;
+    idx.push(a00, a01, a10, a01, a11, a10);
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx); geo.computeVertexNormals();
+  const shell = new THREE.Mesh(geo, leatherMat);
+  g.add(shell);
+
+  // One-piece catcher's mitt web tucked cleanly into the upper-thumb notch + rawhide lace bars
+  const webPts = [];
+  for (let i = 0; i <= 16; i++) {
+    const th = thWeb - 0.36 + (i / 16) * 0.72;
+    const { r } = rimShape(th);
+    webPts.push(new THREE.Vector3(Math.cos(th) * r * 0.90, Math.sin(th) * r * 0.93, 0.025));
+  }
+  const webArch = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(webPts), 14, 0.0085, 8, false), webMat);
+  g.add(webArch);
+  for (let i = 0; i < 4; i++) {
+    const th = thWeb - 0.22 + (i / 3) * 0.44;
+    const { r } = rimShape(th);
+    const a = new THREE.Vector3(Math.cos(th) * r * 0.89, Math.sin(th) * r * 0.92, 0.026);
+    const b = new THREE.Vector3(Math.cos(th) * r * 0.62, Math.sin(th) * r * 0.64, 0.002);
+    g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 2, 0.0026, 5, false), laceMat));
+  }
+
+  // Thin rolled rawhide welt lacing tracing the upper perimeter rim
+  const rimPts = [];
+  for (let i = 0; i <= 32; i++) {
+    const th = -0.35 + (i / 32) * (Math.PI + 0.70);
+    const { r, pad } = rimShape(th);
+    rimPts.push(new THREE.Vector3(Math.cos(th) * r * 0.97, Math.sin(th) * r * 1.00, 0.026 * pad + 0.006));
+  }
+  g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rimPts), 32, 0.0032, 6, false), laceMat));
+
+  // Clean back-of-hand wrist cuff, heel strap & external index-finger hood (visible when turning wrist to frame)
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.050, 0.068, 16, 1, false), backMat);
+  cuff.position.set(0, -R * 0.86, -0.026); cuff.scale.set(1.12, 1, 0.62); g.add(cuff);
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.026, 0.014), webMat);
+  strap.position.set(0, -R * 0.68, -0.050); g.add(strap);
+  const hood = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.048, 4, 8), backMat);
+  hood.position.set((isRight ? 1 : -1) * 0.022, 0.036, -0.052); hood.rotation.set(0.18, 0, (isRight ? -1 : 1) * 0.12); g.add(hood);
+
+  g.traverse((o) => { if (o.isMesh) o.renderOrder = 2; });
+  return g;
+}
+
+const MITT_SCALE = { S: 0.86, M: 1.00, L: 1.15 };
+
 /* ============================== INPUTS (controllers + hands) ============================== */
 const reticleGeo = new THREE.RingGeometry(0.005, 0.014, 24), reticleCoreGeo = new THREE.CircleGeometry(0.0055, 20);
 const inputs = [0, 1].map((i) => {
@@ -1841,9 +2017,15 @@ const inputs = [0, 1].map((i) => {
   ret.renderOrder = 30; ret.visible = false; scene.add(ret);
   const ring = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0x7fd1ff, wireframe: true, transparent: true, opacity: 0.35 }));
   ring.visible = false; field.add(ring);
-  const o = { i, ctrl, grip, hand, ray, ret, ring, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false, dragEnd: -1e9 };
+  const mittGroup = new THREE.Group();
+  const mittL = makeCatcherMitt(false), mittR = makeCatcherMitt(true);
+  mittR.visible = false;
+  mittGroup.add(mittL, mittR);
+  mittGroup.visible = false;
+  field.add(mittGroup);
+  const o = { i, ctrl, grip, hand, ray, ret, ring, mittGroup, mittL, mittR, pop: 0, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false, dragEnd: -1e9 };
   ctrl.addEventListener('connected', (e) => { o.source = e.data; });
-  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; ring.visible = false; ray.visible = false; ret.visible = false; });
+  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; ring.visible = false; mittGroup.visible = false; ray.visible = false; ret.visible = false; });
   ctrl.addEventListener('selectstart', () => {
     if (drag.o) return;
     const h = pickXR(o);
@@ -1860,30 +2042,69 @@ const inputs = [0, 1].map((i) => {
   return o;
 });
 
-const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _q = new THREE.Quaternion(), _axis = new THREE.Vector3();
+const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
+const _vX = new THREE.Vector3(), _vY = new THREE.Vector3(), _vZ = new THREE.Vector3(), _mBasis = new THREE.Matrix4();
+const _q = new THREE.Quaternion(), _qFieldInv = new THREE.Quaternion(), _qGrip = new THREE.Quaternion(), _axis = new THREE.Vector3();
+const _qCtrlFix = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, Math.PI, 0, 'YXZ'));
+const _pocketOff = new THREE.Vector3();
 function mittAllowed(o) {
   if (S.mitt === 'ANY' || !o.source) return true;
   return (S.mitt === 'L' && o.source.handedness === 'left') || (S.mitt === 'R' && o.source.handedness === 'right');
 }
-function updateCatchPoint(o) {
+function updateCatchPoint(o, dt) {
   o.prev.copy(o.cur); o.prevValid = o.valid; o.valid = false;
   const src = o.source;
+  const isRight = !!(src && src.handedness === 'right');
   if (src) {
     if (src.hand) {
       const w = o.hand.joints['wrist'], m = o.hand.joints['middle-finger-phalanx-proximal'];
       if (w && m && w.visible !== false && m.visible !== false) {
         w.getWorldPosition(_a); m.getWorldPosition(_b);
         o.cur.lerpVectors(_a, _b, 0.55); o.valid = true;      // centre of the palm
+        field.worldToLocal(_a); field.worldToLocal(_b);
+        _vY.subVectors(_b, _a).normalize();
+        const idxJ = o.hand.joints['index-finger-phalanx-proximal'] || o.hand.joints['index-finger-metacarpal'];
+        const pnkJ = o.hand.joints['pinky-finger-phalanx-proximal'] || o.hand.joints['pinky-finger-metacarpal'];
+        if (idxJ && pnkJ && idxJ.visible !== false && pnkJ.visible !== false) {
+          idxJ.getWorldPosition(_c); pnkJ.getWorldPosition(_d);
+          field.worldToLocal(_c); field.worldToLocal(_d);
+          _vX.subVectors(_c, _d).normalize();
+          if (isRight) _vZ.crossVectors(_vX, _vY); else _vZ.crossVectors(_vY, _vX);
+        } else {
+          _vZ.set(0, 0, -1);
+        }
+        if (_vZ.lengthSq() < 1e-5) _vZ.set(0, 0, -1); else _vZ.normalize();
+        _vX.crossVectors(_vY, _vZ).normalize();
+        _vY.crossVectors(_vZ, _vX).normalize();
+        _mBasis.makeBasis(_vX, _vY, _vZ);
+        o.mittGroup.quaternion.setFromRotationMatrix(_mBasis);
       }
     } else if (o.grip.visible !== false) {
       o.grip.getWorldPosition(o.cur); o.valid = true;         // grip = palm of the hand holding it
+      o.grip.getWorldQuaternion(_qGrip);
+      field.getWorldQuaternion(_qFieldInv).invert();
+      o.mittGroup.quaternion.copy(_qFieldInv).multiply(_qGrip).multiply(_qCtrlFix);
     }
   }
   if (o.valid) field.worldToLocal(o.cur);
   if (!o.prevValid) o.prev.copy(o.cur);
-  const show = o.valid && S.aidCatch && mittAllowed(o);
-  o.ring.visible = show;
-  if (show) { o.ring.position.copy(o.cur); o.ring.scale.setScalar(CATCH_R[S.catchSize]); }
+  const allowed = o.valid && mittAllowed(o);
+  const showRing = allowed && S.aidCatch;
+  o.ring.visible = showRing;
+  if (showRing) { o.ring.position.copy(o.cur); o.ring.scale.setScalar(CATCH_R[S.catchSize]); }
+  const showMitt = allowed && S.showMitt && renderer.xr.isPresenting;
+  o.mittGroup.visible = showMitt;
+  if (o.pop > 0) o.pop = Math.max(0, o.pop - dt * 4.8);
+  if (showMitt) {
+    o.mittL.visible = !isRight; o.mittR.visible = isRight;
+    const sc = MITT_SCALE[S.catchSize] || 1.0, p = o.pop * o.pop;
+    o.mittGroup.position.copy(o.cur);
+    if (p > 0.001) {                                          // subtle catch recoil & pocket squeeze
+      _pocketOff.set(0, 0, -0.026 * p).applyQuaternion(o.mittGroup.quaternion);
+      o.mittGroup.position.add(_pocketOff);
+    }
+    o.mittGroup.scale.set(sc * (1 - 0.08 * p), sc * (1 - 0.06 * p), sc * (1 + 0.14 * p));
+  }
 }
 
 /* ---------- pointing at the menu ---------- */
@@ -2087,7 +2308,7 @@ function resolve(result, o) {
     bt.ok++;
     if (result === 'caught') stats.caught++; else stats.blocked++;
     stats.streak++; stats.best = Math.max(stats.best, stats.streak);
-    sndPop(); b.catcher = o; buzz(o, 1.0, 80);
+    sndPop(); b.catcher = o; if (o) o.pop = 1.0; buzz(o, 1.0, 80);
   }
   lastPitch = { key: p.key, mph: Math.round(p.mph), hand: p.hand, result };
   const d = describe(p);
@@ -2103,6 +2324,10 @@ function updateBall(dt) {
   if (!b || b.done) return;
   if (b.catcher) {
     ballMesh.position.copy(b.catcher.cur);
+    if (b.catcher.mittGroup.visible) {
+      _pocketOff.set(0, 0, 0.015).applyQuaternion(b.catcher.mittGroup.quaternion);
+      ballMesh.position.add(_pocketOff);
+    }
     if (game.now - b.resolvedAt > 0.5) { ballMesh.visible = false; b.done = true; }
     return;
   }
@@ -2184,7 +2409,7 @@ renderer.setAnimationLoop((time) => {
   // controllers / hands: catch points, face buttons, pointing at the menu
   let hovered = null, hot = false, hovO = null;
   for (const o of inputs) {
-    updateCatchPoint(o);
+    updateCatchPoint(o, dt);
     const gp = o.source && o.source.gamepad;
     if (gp) {
       const pressed = !!((gp.buttons[4] && gp.buttons[4].pressed) || (gp.buttons[5] && gp.buttons[5].pressed));
