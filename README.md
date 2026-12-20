@@ -1,14 +1,27 @@
-# Backstop MR ⚾ — Catcher Receiving Trainer for Meta Quest 3
+# Backstop MR ⚾ Catcher Receiving Trainer for Meta Quest 3
 
 Backstop MR is a mixed-reality practice game for baseball and softball catchers. It runs in the **Meta Quest 3 browser** using WebXR passthrough. A virtual pitcher throws real-physics pitches over a virtual home plate on your floor, and you catch them with a controller or your bare hand.
 
-There's nothing to install. The whole game is one `index.html` file.
+There's nothing to install. The whole game is one `index.html` file, plus a few small icon files.
+
+---
+
+## What it helps catchers train
+
+- **Receiving:** getting your hand to the ball cleanly, pitch after pitch.
+- **Reading pitches:** picking up fastballs, sliders, curves, changeups and knuckleballs, and tracking their late break.
+- **Game-speed reactions:** real velocities at 60'6" or Little League 46'.
+- **Blocking:** picking and smothering balls in the dirt with the blocking drill.
+- **Righties and lefties:** getting used to the ball breaking from both sides.
 
 ---
 
 ## Features
 
-- **Mixed reality (passthrough).** You stay in your real room. Only the pitcher, home plate and the ball are drawn, plus the menu.
+- **Mixed reality (passthrough).** You stay in your real room. Only the pitcher, pitcher's mound, home plate and the ball are drawn, plus the menu.
+- **Regulation pitcher's mound** with pitching rubber, automatically switching between MLB (10" high, 18' diameter, 24" × 6" rubber) and Little League (6" high, 10' diameter, 18" × 4" rubber) dimensions, with the pitcher striding down the slope.
+- **Biomechanical pitching delivery & Statcast arm slots.** The pitcher uses a multi-phase delivery with hip–shoulder separation, shoulder layback (max external rotation), contralateral trunk tilt, glove tuck, braced lead leg, and eye-locked head tracking. Choose from **Overhand (~58°)**, **3/4 (~38°)**, **Low 3/4 (~22°)**, **Sidearm (~5°)**, or **Mix** right from the main menu—updating both the pitcher's mechanics and the ball's release point and spin-axis break.
+- **Start screen** that explains what the game trains. The in-game menu only appears after you enter mixed reality.
 - **Floating glass menu** in the same style as SickMitts VR. You can drag it anywhere and it remembers where you put it. It sits off to your right by default so it never blocks a pitch, and it dims while you catch.
 - **Two plate distances:** MLB (60'6") and Little League (46').
 - **Six pitcher levels**, each with realistic velocity, release height, extension (how far the pitcher strides toward you) and spin:
@@ -29,21 +42,34 @@ There's nothing to install. The whole game is one `index.html` file.
 - **Blocking practice:** pitches in the dirt bounce for real. Catching one after the bounce counts as a "pick".
 - **Stats:** caught, picked, missed, catch %, current streak and best streak, plus a session summary with your catch rate for each pitch type.
 - **3-2-1 countdown** above the pitcher before you start (optional).
+- **Dark and light menu themes**, click sounds, and controller haptics.
 
 ---
 
 ## Quick start
 
-1. Host `index.html` on any HTTPS site. **GitHub Pages** works well:
-   - Create a repository, add `index.html` and commit it.
+1. Host the files on any HTTPS site. **GitHub Pages** works well:
+   - Create a repository, upload every file from the list below, and commit.
    - Go to **Settings → Pages**, choose your branch and save.
    - Your game will be at `https://<your-username>.github.io/<repo-name>/`.
 2. Open that URL in the **Meta Quest browser**.
-3. Tap **ENTER MIXED REALITY** and allow the permission prompts.
+3. Read the start screen, then tap **ENTER MIXED REALITY** and allow the permission prompts.
 4. The menu appears off to your right. Get into your catcher's stance, face the direction you want the pitcher to be, and press **RECENTER**.
 5. Press **START**. After the 3-2-1 countdown the pitcher starts his windup.
 
 > WebXR needs HTTPS. Opening the file straight from the headset's storage (`file://`) won't work.
+
+### Files to upload
+
+Keep all of these in the same folder:
+
+| File | What it is |
+|---|---|
+| `index.html` | The game |
+| `manifest.webmanifest` | Web app info (name, colours, icons) |
+| `icon-192.png`, `icon-512.png`, `icon-maskable-512.png` | App icons |
+| `apple-touch-icon.png`, `favicon.png` | Shortcut and tab icons |
+| `README.md` | This file (optional) |
 
 ---
 
@@ -60,7 +86,7 @@ There's nothing to install. The whole game is one `index.html` file.
 
 When you catch a pitch you'll hear a mitt pop and, with controllers, feel a vibration. The pointer ray only appears when you point at the menu, so it doesn't distract you while you're receiving.
 
-**Desktop preview** (for checking the page on a computer): click the menu with the mouse. **Space** starts or pauses, and **N** throws the next pitch in *On demand* mode. You can't catch on desktop.
+**On a computer** you'll only see the start screen. The menu and the game appear once you enter mixed reality on the headset.
 
 ---
 
@@ -68,25 +94,27 @@ When you catch a pitch you'll hear a mitt pop and, with controllers, feel a vibr
 
 The menu has four pages.
 
-**Main page**
+### Main page
 
 - **Status chip:** READY, GET READY, ● LIVE or PAUSED.
 - **Big readout:** pitches caught out of pitches thrown. Under it are pills for your streak and best streak, the last pitch's speed and type, and your catch %.
 - **RESET · START / PAUSE · RECENTER.** RESET opens the session summary.
-- **Pitch options:**
 
 | Option | Choices | Notes |
 |---|---|---|
 | Distance | MLB 60'6", Little League 46' | Measured from the rubber to the back point of the plate |
-| Level | MLB, College, High School, U15, U13, U11 (◀ ▶) | Sets velocity, release height, extension and spin |
+| Level | MLB, College, High School, U15, U13, U11 (◀ ▶) | Sets velocity, release height, extension, spin and strike zone |
 | Pitcher | Right, Left, Mix both | *Mix* picks a hand at random for each pitch |
+| Arm slot | Overhand, 3/4, Low 3/4, Sidearm, Mix | Sets the pitcher's biomechanical arm angle, release point and spin-axis tilt |
 | Pitches | Opens the **Pitch types** page | Shows which pitches are on |
 | Location | Strikes only, Game mix, Blocking drill | *Blocking drill* puts about 60% of pitches in the dirt |
 | Pace | Every 5 s, Every 8 s, On demand | |
 
-**Pitch types page:** tap any of the nine pitch cards to turn it on or off. Each card shows the pitch's MLB speed, spin rate and movement. The presets are ALL, FASTBALLS, BREAKING and OFF-SPEED. At least one pitch always stays on.
+### Pitch types page
 
-**Settings page** (gear button):
+Tap any of the nine pitch cards to turn it on or off. Each card shows the pitch's MLB speed, spin rate and movement. The presets are ALL, FASTBALLS, BREAKING and OFF-SPEED. At least one pitch always stays on.
+
+### Settings page (gear button)
 
 | Setting | Choices | Default |
 |---|---|---|
@@ -101,11 +129,34 @@ The menu has four pages.
 | Menu auto-fade | On / Off (dims the menu while you catch) | On |
 | Start countdown | On / Off (3-2-1 above the pitcher) | On |
 
-**Session summary** (from RESET) shows your total, catch %, best streak, clean catches vs picks vs misses, and a card for each pitch type you saw with its catch rate. **DONE** clears the stats and **KEEP GOING** goes back to the session.
+### Session summary (from RESET)
+
+Shows your total, catch %, best streak, clean catches vs picks vs misses, and a card for each pitch type you saw with its catch rate. **DONE** clears the stats and **KEEP GOING** goes back to the session.
 
 Your settings and the menu's position are saved in the browser and kept for next time.
 
 **Pitch info** puts a banner above the pitcher after every pitch. It shows the result, the pitch type, the release speed, the speed at the plate and how much the pitch broke (for example, `IVB +16", 8" arm-side`).
+
+---
+
+## The strike zone
+
+The zone depends on the **Level** setting. Each level has its own top and bottom, sized for a typical batter at that age (heights are inches above the floor):
+
+| Level | Bottom | Top | Height |
+|---|---|---|---|
+| MLB | 19" | 41" | 22" |
+| College | 18.5" | 40" | 21.5" |
+| High School | 17.5" | 38.5" | 21" |
+| U15 | 16.5" | 36" | 19.5" |
+| U13 | 15" | 33" | 18" |
+| U11 | 13" | 29" | 16" |
+
+- The zone is always as wide as home plate (17"), measured at the front edge of the plate.
+- Changing the distance doesn't change the zone.
+- It's fixed within a level. There's no batter, so it doesn't change with stance.
+- **Strikes only** aims every pitch inside the zone. **Game mix** adds pitches up to about 7" off each edge and a few in the dirt. Breaking balls, changeups, splitters and sinkers are aimed toward the bottom half.
+- Turn on **Strike zone** in Settings to see the outline.
 
 ---
 
@@ -147,27 +198,38 @@ Each pitch is a physics simulation, not a canned animation:
 
 ---
 
+## Changing the app icon on your Quest
+
+The Quest uses the icons from `manifest.webmanifest`. After uploading the icon files:
+
+1. Delete the old Backstop shortcut from your Library. Shortcuts keep the icon they were created with.
+2. Open the game in the Quest browser and reload the page (clear the browser cache if the old icon still shows).
+3. Open the browser menu and choose **Add this page to your library**.
+
+---
+
 ## Troubleshooting
 
 | Problem | Fix |
 |---|---|
 | The button says mixed reality isn't supported | Use the Quest 3 browser and make sure the page loads over HTTPS. |
-| The pitcher is off to the side | Face the way you want him and press **Recenter**. |
+| The pitcher is off to the side | Face the way you want him and press **RECENTER**. |
 | The plate is floating or sunk into the floor | Redo your Quest boundary / floor height, then restart the game. |
 | Catches feel early, late or missed | Try a larger **Catch size**, check that **Mitt hand** in Settings matches the hand you're catching with, and turn on **Catch zone** to see your catch area. |
 | I lost the menu | Press **MENU HOME** if you can see it. If you can't, exit and re-enter mixed reality, then press **RECENTER**. The menu follows the plate. |
 | The menu is in the way | Drag it by its background to wherever you like. It remembers the spot. |
 | Hands aren't detected | Turn on hand tracking in the Quest settings, and put the controllers down for a few seconds. |
 | No sound | Tap a menu button once. Browsers only allow audio after you interact with the page. |
+| Old icon still showing | Remove the old shortcut, reload the page, and add it to your Library again. |
 
 ---
 
 ## Technical notes
 
-- **Single file:** `index.html`, with no build step.
+- **Single file game:** `index.html`, with no build step.
 - **Library:** [Three.js](https://threejs.org/) r160, loaded from the jsDelivr CDN through an import map, so the headset needs internet access.
 - **WebXR session:** `immersive-ar`, which requires `local-floor`. `hand-tracking` is optional. The game asks for 90 Hz where the headset supports it.
-- **Physics:** midpoint (RK2) integration with 1 ms steps, which also gives frame-accurate catch detection. Catch hits are tested along the ball's path between frames, so fast pitches can't skip through your hand.
+- **Physics:** midpoint (RK2) integration with 1 ms steps, which also gives frame-accurate catch detection. Catch hits are tested along the path your hand travels between frames, so fast pitches can't skip through your hand.
 - **Menu:** drawn on a canvas texture at 1.5× resolution for sharp text. It is only redrawn when something changes, to keep the frame rate up.
 - **Coordinate system:** the origin is the back point of home plate. +Z points from the pitcher toward the catcher.
 

@@ -76,19 +76,61 @@ const PLATE_FRONT_Z = -17 * INCH;      // strike zone is judged at the front of 
 const PFX_START_Z = -40 * FT;          // Statcast/PITCHf/x movement is measured from 40 ft
 
 const DISTANCES = {
-  MLB: { label: "MLB 60'6\"", rubber: 60.5 * FT },
-  LL:  { label: "Little League 46'", rubber: 46 * FT },
+  MLB: {
+    label: "MLB 60'6\"", rubber: 60.5 * FT,
+    moundH: 10 * INCH, moundR: 9 * FT, centerZ: -59 * FT,
+    tableFrontZ: -60 * FT, tableBackZ: -62 * FT, tableHalfW: 2.5 * FT,
+    rubberW: 24 * INCH, rubberD: 6 * INCH,
+  },
+  LL: {
+    label: "Little League 46'", rubber: 46 * FT,
+    moundH: 6 * INCH, moundR: 5 * FT, centerZ: -45 * FT,
+    tableFrontZ: -45.5 * FT, tableBackZ: -47 * FT, tableHalfW: 1.6 * FT,
+    rubberW: 18 * INCH, rubberD: 4 * INCH,
+  },
 };
+
+// Regulation mound surface elevation (metres above home-plate floor) at field (x, z).
+function moundHeightAt(x, z, distKey) {
+  const D = DISTANCES[distKey || 'MLB'];
+  const dzc = z - D.centerZ;
+  if (x * x + dzc * dzc >= D.moundR * D.moundR) return 0;
+  const tw = D.tableHalfW * 0.55;
+  const cx = Math.max(-tw, Math.min(tw, x));
+  const cz = Math.max(D.tableBackZ, Math.min(D.tableFrontZ, z));
+  const vx = x - cx, vz = z - cz;
+  const d = Math.hypot(vx, vz);
+  if (d < 1e-6) return D.moundH;
+  const ux = vx / d, uz = vz / d;
+  const ox = cx, oz = cz - D.centerZ;
+  const b = ox * ux + oz * uz;
+  const c = ox * ox + oz * oz - D.moundR * D.moundR;
+  const tEdge = -b + Math.sqrt(Math.max(0, b * b - c));
+  if (tEdge <= 1e-6) return 0;
+  const u = Math.min(1, d / tEdge);
+  const smooth = u * u * (3 - 2 * u);
+  return D.moundH * (0.72 * (1 - u) + 0.28 * (1 - smooth));
+}
 
 // Typical game fastball velocity (release speed, mph) and body/mechanics data per level.
 const LEVELS = {
-  MLB:     { label: 'MLB',     fb: 94, sd: 1.2, relH: 1.77, ext: 1.95, side: 0.60, spinK: 1.00, effK: 1.00, zone: [0.48, 1.05] },
-  College: { label: 'College', fb: 88, sd: 1.5, relH: 1.72, ext: 1.85, side: 0.55, spinK: 0.95, effK: 0.95, zone: [0.47, 1.02] },
-  HS:      { label: 'High School', fb: 80, sd: 1.8, relH: 1.65, ext: 1.75, side: 0.50, spinK: 0.91, effK: 0.88, zone: [0.45, 0.98] },
-  U15:     { label: 'U15',     fb: 72, sd: 1.8, relH: 1.55, ext: 1.60, side: 0.45, spinK: 0.88, effK: 0.82, zone: [0.42, 0.92] },
-  U13:     { label: 'U13',     fb: 63, sd: 1.8, relH: 1.42, ext: 1.45, side: 0.40, spinK: 0.85, effK: 0.76, zone: [0.38, 0.84] },
-  U11:     { label: 'U11',     fb: 52, sd: 1.8, relH: 1.28, ext: 1.25, side: 0.35, spinK: 0.82, effK: 0.70, zone: [0.33, 0.74] },
+  MLB:     { label: 'MLB',         fb: 94, sd: 1.2, relH: 1.77, ext: 1.95, side: 0.60, bodyH: 1.88, tempo: 1.06, spinK: 1.00, effK: 1.00, zone: [0.48, 1.05] },
+  College: { label: 'College',     fb: 88, sd: 1.5, relH: 1.72, ext: 1.85, side: 0.55, bodyH: 1.84, tempo: 1.02, spinK: 0.95, effK: 0.95, zone: [0.47, 1.02] },
+  HS:      { label: 'High School', fb: 80, sd: 1.8, relH: 1.65, ext: 1.75, side: 0.50, bodyH: 1.78, tempo: 0.97, spinK: 0.91, effK: 0.88, zone: [0.45, 0.98] },
+  U15:     { label: 'U15',         fb: 72, sd: 1.8, relH: 1.55, ext: 1.60, side: 0.45, bodyH: 1.68, tempo: 0.93, spinK: 0.88, effK: 0.82, zone: [0.42, 0.92] },
+  U13:     { label: 'U13',         fb: 63, sd: 1.8, relH: 1.42, ext: 1.45, side: 0.40, bodyH: 1.54, tempo: 0.89, spinK: 0.85, effK: 0.76, zone: [0.38, 0.84] },
+  U11:     { label: 'U11',         fb: 52, sd: 1.8, relH: 1.28, ext: 1.25, side: 0.35, bodyH: 1.40, tempo: 0.85, spinK: 0.82, effK: 0.70, zone: [0.33, 0.74] },
 };
+
+// Real MLB Statcast arm-angle slots (degrees above horizontal from shoulder to ball at release).
+// sz = contralateral trunk tilt (rad, negative leans toward glove side); rsz = shoulder abduction at release.
+const ARM_SLOTS = {
+  OH:  { label: 'Overhand', short: 'OVERHAND', deg: 58, dH:  0.12, dSide: -0.17, spinDeg: -10, sz: -0.36, rsz: -2.05, rsx: -0.50, merRsz: -1.88, ftRsz: 0.52, dip: 0.00 },
+  TQ:  { label: '3/4',      short: '3/4',      deg: 38, dH:  0.00, dSide:  0.00, spinDeg:   0, sz: -0.26, rsz: -1.96, rsx: -0.46, merRsz: -1.78, ftRsz: 0.62, dip: 0.00 },
+  L34: { label: 'Low 3/4',  short: 'LOW 3/4',  deg: 22, dH: -0.14, dSide:  0.19, spinDeg:  14, sz: -0.16, rsz: -1.89, rsx: -0.42, merRsz: -1.70, ftRsz: 0.72, dip: 0.35 },
+  SA:  { label: 'Sidearm',  short: 'SIDEARM',  deg:  5, dH: -0.32, dSide:  0.34, spinDeg:  28, sz:  0.04, rsz: -1.81, rsx: -0.34, merRsz: -1.62, ftRsz: 0.84, dip: 1.00 },
+};
+const SLOT_KEYS = Object.keys(ARM_SLOTS);
 
 // MLB averages (right-handed pitcher). velo = fraction of fastball speed, bu = spin rpm per mph,
 // ivb/hb = induced vertical / horizontal break in inches (hb > 0 = arm side), Statcast-style.
@@ -158,9 +200,24 @@ function flyToZ(p0, v0, spin, zPlane, opts, t0) {
 }
 
 // Spin axis that produces Magnus movement in direction (mx, my) for a ball moving toward +Z.
-function spinFor(pitch, mph, spinK, hand, eff) {
+function spinFor(pitch, mph, spinK, hand, eff, slotKey) {
   const armX = hand === 'R' ? -1 : 1;         // arm side for RHP is the 3rd-base side (-X)
-  let mx = armX * pitch.hb, my = pitch.ivb;
+  const slot = ARM_SLOTS[slotKey || 'TQ'] || ARM_SLOTS.TQ;
+  let hb = pitch.hb, ivb = pitch.ivb;
+  if (!pitch.knuckle && slot.spinDeg) {
+    if (hb < 0 && ivb >= 0) {
+      // Cutters / sliders / sweepers: lower slots sweep flatter & wider; higher slots are tighter & more vertical.
+      const d = slot.spinDeg;
+      ivb -= 0.12 * d;
+      hb -= 0.14 * d;
+    } else {
+      // Fastballs, sinkers, changeups, splitters (backspin) and curveballs (topspin) tilt their spin plane with arm slot.
+      const th = slot.spinDeg * Math.PI / 180, c = Math.cos(th), s = Math.sin(th);
+      const nhb = hb * c + ivb * s, nivb = -hb * s + ivb * c;
+      hb = nhb; ivb = nivb;
+    }
+  }
+  let mx = armX * hb, my = ivb;
   const m = Math.hypot(mx, my) || 1; mx /= m; my /= m;
   const rpm = pitch.bu * mph * spinK;
   const total = rpm * 2 * Math.PI / 60;
@@ -198,9 +255,12 @@ function measureBreak(rel, v0, spin) {
   };
 }
 
-function releasePoint(levelKey, distKey, hand) {
-  const L = LEVELS[levelKey], D = DISTANCES[distKey];
-  return [hand === 'R' ? -L.side : L.side, L.relH, -(D.rubber - L.ext)];
+function releasePoint(levelKey, distKey, hand, slotKey) {
+  const L = LEVELS[levelKey], D = DISTANCES[distKey], sl = ARM_SLOTS[slotKey || 'TQ'] || ARM_SLOTS.TQ;
+  const sc = L.bodyH / LEVELS.MLB.bodyH;
+  const side = Math.max(0.18, L.side + sl.dSide * sc);
+  const relH = Math.max(0.75, L.relH + sl.dH * sc);
+  return [hand === 'R' ? -side : side, relH, -(D.rubber - L.ext)];
 }
 
 // Calibrate spin efficiency per pitch so MLB break matches Statcast averages.
@@ -244,7 +304,7 @@ calibrate();
 
 /* ============================== SETTINGS & STATS ============================== */
 const DEFAULTS = {
-  dist: 'MLB', level: 'HS', hand: 'R',
+  dist: 'MLB', level: 'HS', hand: 'R', slot: 'TQ',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
   aidZone: false, aidCatch: false, aidInfo: true,
@@ -260,6 +320,7 @@ try {
     if (saved.pitches) for (const k of Object.keys(DEFAULTS.pitches)) if (typeof saved.pitches[k] === 'boolean') S.pitches[k] = saved.pitches[k];
     if (!LEVELS[S.level]) S.level = DEFAULTS.level;
     if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
+    if (S.slot !== 'MIX' && !ARM_SLOTS[S.slot]) S.slot = DEFAULTS.slot;
     if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
     if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
   }
@@ -323,6 +384,89 @@ function makePlate() {
 }
 field.add(makePlate());
 
+/* ============================== PITCHER'S MOUND ============================== */
+function makeMoundTexture() {
+  const sz = 512, c = document.createElement('canvas'); c.width = sz; c.height = sz;
+  const x = c.getContext('2d'), h = sz / 2;
+  // Base infield clay with subtle radial shading toward the perimeter
+  const g = x.createRadialGradient(h, h - 18, 24, h, h, h);
+  g.addColorStop(0.00, '#b37d52');
+  g.addColorStop(0.35, '#a16d46');
+  g.addColorStop(0.80, '#855736');
+  g.addColorStop(0.94, '#6a442a');
+  g.addColorStop(1.00, '#4f3522');
+  x.fillStyle = g; x.fillRect(0, 0, sz, sz);
+  // Subtle worn clay landing path from rubber (+Y on canvas = toward home plate)
+  const lg = x.createLinearGradient(0, h - 42, 0, sz - 56);
+  lg.addColorStop(0, 'rgba(66,38,20,0.28)');
+  lg.addColorStop(0.55, 'rgba(72,42,22,0.22)');
+  lg.addColorStop(1, 'rgba(72,42,22,0)');
+  x.fillStyle = lg;
+  x.beginPath(); x.ellipse(h, h + 58, 44, 128, 0, 0, Math.PI * 2); x.fill();
+  // Fine deterministic soil grain
+  let seed = 1337;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; };
+  for (let i = 0; i < 4200; i++) {
+    const px = rnd() * sz, py = rnd() * sz, r = 0.8 + rnd() * 2.2;
+    x.fillStyle = rnd() < 0.5 ? 'rgba(255,232,205,0.08)' : 'rgba(42,22,10,0.11)';
+    x.fillRect(px, py, r, r);
+  }
+  // Soft dirt-collar ring around perimeter
+  x.strokeStyle = 'rgba(48,74,40,0.45)'; x.lineWidth = 10;
+  x.beginPath(); x.arc(h, h, h - 5, 0, Math.PI * 2); x.stroke();
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = 4;
+  return t;
+}
+const moundTex = makeMoundTexture();
+function makeMound(distKey) {
+  const D = DISTANCES[distKey], g = new THREE.Group();
+  const rings = 18, segs = 56;
+  const pos = [0, moundHeightAt(0, D.centerZ, distKey), D.centerZ];
+  const uv = [0.5, 0.5];
+  for (let ri = 1; ri <= rings; ri++) {
+    const rad = D.moundR * (ri / rings);
+    for (let si = 0; si <= segs; si++) {
+      const a = (si / segs) * Math.PI * 2;
+      const vx = Math.cos(a) * rad, vz = D.centerZ + Math.sin(a) * rad;
+      pos.push(vx, moundHeightAt(vx, vz, distKey), vz);
+      uv.push(0.5 + vx / (2 * D.moundR), 0.5 + (vz - D.centerZ) / (2 * D.moundR));
+    }
+  }
+  const idx = [];
+  const stride = segs + 1;
+  for (let si = 0; si < segs; si++) idx.push(0, 1 + si + 1, 1 + si);
+  for (let ri = 1; ri < rings; ri++) {
+    const r0 = 1 + (ri - 1) * stride, r1 = 1 + ri * stride;
+    for (let si = 0; si < segs; si++) {
+      const a00 = r0 + si, a01 = r0 + si + 1, a10 = r1 + si, a11 = r1 + si + 1;
+      idx.push(a00, a01, a10, a01, a11, a10);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  geo.setIndex(idx);
+  geo.computeVertexNormals();
+  g.add(new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ map: moundTex, roughness: 0.94, metalness: 0.02 })));
+
+  // Pitching rubber: front edge sits at exact z = -D.rubber on top of the mound table
+  const rubBase = new THREE.Mesh(new THREE.BoxGeometry(D.rubberW + 0.04, 0.018, D.rubberD + 0.04),
+    new THREE.MeshStandardMaterial({ color: 0x4f321e, roughness: 0.98 }));
+  rubBase.position.set(0, D.moundH + 0.004, -D.rubber - D.rubberD / 2);
+  const rubber = new THREE.Mesh(new THREE.BoxGeometry(D.rubberW, 0.028, D.rubberD),
+    new THREE.MeshStandardMaterial({ color: 0xf4f4f0, roughness: 0.55 }));
+  rubber.position.set(0, D.moundH + 0.011, -D.rubber - D.rubberD / 2);
+  g.add(rubBase, rubber);
+  return g;
+}
+const mounds = { MLB: makeMound('MLB'), LL: makeMound('LL') };
+field.add(mounds.MLB, mounds.LL);
+function updateMound() {
+  mounds.MLB.visible = S.dist === 'MLB';
+  mounds.LL.visible = S.dist === 'LL';
+}
+
 /* ============================== TRAINING AIDS ============================== */
 const zoneLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fd1ff, transparent: true, opacity: 0.7 }));
 zoneLine.visible = false;
@@ -359,90 +503,239 @@ field.add(ballMesh);
 
 /* ============================== PITCHER ============================== */
 function buildPitcher() {
-  const M = (c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.8 });
-  const jersey = M(0xf4f4f4), pants = M(0xcfd3d8), navy = M(0x1d2b4f), skin = M(0xc98f6b), gloveM = M(0x6b3b1c), shoe = M(0x161616);
+  const M = (c, rough = 0.78) => new THREE.MeshStandardMaterial({ color: c, roughness: rough });
+  const jersey = M(0xf4f4f4, 0.75), pants = M(0xcfd3d8, 0.8), navy = M(0x1d2b4f, 0.72), trim = M(0xc8102e, 0.65);
+  const skin = M(0xc98f6b, 0.7), gloveM = M(0x6b3b1c, 0.78), gloveWeb = M(0x4b2711, 0.85), shoe = M(0x161616, 0.7);
   const root = new THREE.Group(), J = {};
-  const grp = (parent, x, y, z) => { const g = new THREE.Group(); g.position.set(x, y, z); parent.add(g); return g; };
-  const limb = (parent, len, r, mat) => {
-    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 10), mat);
-    m.position.y = -len / 2; parent.add(m); return m;
+  const grp = (parent, x, y, z, order = 'XYZ') => {
+    const g = new THREE.Group(); g.position.set(x, y, z); g.rotation.order = order; parent.add(g); return g;
   };
-  J.pelvis = grp(root, 0, 0.98, 0);
+  const limb = (parent, len, r, mat, yOff = 0) => {
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(r, Math.max(0.01, len - 2 * r), 4, 10), mat);
+    m.position.y = yOff - len / 2; parent.add(m); return m;
+  };
+  J.pelvis = grp(root, 0, 0.96, 0, 'YXZ');
   J.pelvis.add(new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.21), pants));
-  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.33, 0.04, 0.22), navy); belt.position.y = 0.1; J.pelvis.add(belt);
-  J.spine = grp(J.pelvis, 0, 0.06, 0);
-  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.16, 0.3, 4, 12), jersey);
-  torso.position.y = 0.27; torso.scale.set(1, 1, 0.72); J.spine.add(torso);
-  J.head = grp(J.spine, 0, 0.56, 0);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.1, 16, 12), skin); head.position.y = 0.1; J.head.add(head);
-  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), navy); cap.position.y = 0.12; J.head.add(cap);
-  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.085, 0.085, 0.012, 16), navy); brim.position.set(0, 0.125, 0.085); brim.scale.set(1, 1, 0.75); J.head.add(brim);
-  J.shR = grp(J.spine, -0.21, 0.47, 0); limb(J.shR, 0.30, 0.055, jersey);
-  J.elR = grp(J.shR, 0, -0.30, 0); limb(J.elR, 0.27, 0.045, skin);
-  J.hR = grp(J.elR, 0, -0.28, 0);
-  J.hR.add(new THREE.Mesh(new THREE.SphereGeometry(0.045, 12, 8), skin));
-  const handBall = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 10), new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.6 }));
-  handBall.position.set(0, -0.05, 0.02); J.hR.add(handBall);
-  J.shL = grp(J.spine, 0.21, 0.47, 0); limb(J.shL, 0.30, 0.055, jersey);
-  J.elL = grp(J.shL, 0, -0.30, 0); limb(J.elL, 0.27, 0.045, skin);
-  J.hL = grp(J.elL, 0, -0.28, 0);
-  const glove = new THREE.Mesh(new THREE.BoxGeometry(0.13, 0.18, 0.08), gloveM); glove.position.y = -0.06; J.hL.add(glove);
+  const belt = new THREE.Mesh(new THREE.BoxGeometry(0.335, 0.042, 0.22), navy); belt.position.y = 0.095; J.pelvis.add(belt);
+  const buckle = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.046, 0.02), M(0xd8dde6, 0.35)); buckle.position.set(0, 0.095, 0.11); J.pelvis.add(buckle);
+
+  J.spine = grp(J.pelvis, 0, 0.08, 0, 'YXZ');
+  const torso = new THREE.Mesh(new THREE.CapsuleGeometry(0.165, 0.30, 5, 14), jersey);
+  torso.position.y = 0.27; torso.scale.set(1.06, 1, 0.72); J.spine.add(torso);
+  const yoke = new THREE.Mesh(new THREE.CapsuleGeometry(0.075, 0.30, 4, 10), jersey);
+  yoke.rotation.z = Math.PI / 2; yoke.position.y = 0.44; yoke.scale.set(1, 1, 0.82); J.spine.add(yoke);
+  const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.072, 0.082, 0.045, 12), navy); collar.position.y = 0.51; J.spine.add(collar);
+
+  J.head = grp(J.spine, 0, 0.54, 0, 'YXZ');
+  const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.052, 0.058, 0.07, 10), skin); neck.position.y = 0.025; J.head.add(neck);
+  const head = new THREE.Mesh(new THREE.SphereGeometry(0.10, 16, 12), skin); head.position.y = 0.115; head.scale.set(0.95, 1.05, 1.0); J.head.add(head);
+  const cap = new THREE.Mesh(new THREE.SphereGeometry(0.106, 16, 8, 0, Math.PI * 2, 0, Math.PI / 2), navy); cap.position.y = 0.135; J.head.add(cap);
+  const brim = new THREE.Mesh(new THREE.CylinderGeometry(0.086, 0.086, 0.012, 16), navy); brim.position.set(0, 0.14, 0.088); brim.scale.set(1, 1, 0.78); J.head.add(brim);
+  const capBadge = new THREE.Mesh(new THREE.BoxGeometry(0.032, 0.032, 0.01), trim); capBadge.position.set(0, 0.185, 0.095); J.head.add(capBadge);
+
+  // Throwing arm (RHP right arm at -X); ZXY order makes Y humeral internal/external rotation (layback)
+  J.shR = grp(J.spine, -0.22, 0.45, 0, 'ZXY');
+  limb(J.shR, 0.17, 0.058, jersey, 0); limb(J.shR, 0.16, 0.048, skin, -0.14);
+  J.elR = grp(J.shR, 0, -0.30, 0, 'XYZ'); limb(J.elR, 0.27, 0.044, skin);
+  J.hR = grp(J.elR, 0, -0.27, 0);
+  J.hR.add(new THREE.Mesh(new THREE.SphereGeometry(0.044, 12, 8), skin));
+  const handBall = new THREE.Mesh(new THREE.SphereGeometry(BALL_R, 16, 10),
+    new THREE.MeshStandardMaterial({ map: ballMesh.material.map, roughness: 0.6, emissive: 0x222222 }));
+  handBall.position.set(0, -0.045, 0.025); J.hR.add(handBall);
+
+  // Glove arm (RHP left arm at +X)
+  J.shL = grp(J.spine, 0.22, 0.45, 0, 'ZXY');
+  limb(J.shL, 0.17, 0.058, jersey, 0); limb(J.shL, 0.16, 0.048, skin, -0.14);
+  J.elL = grp(J.shL, 0, -0.30, 0, 'XYZ'); limb(J.elL, 0.27, 0.044, skin);
+  J.hL = grp(J.elL, 0, -0.27, 0);
+  const glove = new THREE.Mesh(new THREE.CapsuleGeometry(0.072, 0.09, 4, 10), gloveM);
+  glove.position.set(0, -0.07, 0.01); glove.scale.set(1.05, 1.0, 0.62); J.hL.add(glove);
+  const pocket = new THREE.Mesh(new THREE.SphereGeometry(0.055, 10, 8), gloveWeb);
+  pocket.position.set(-0.025, -0.075, 0.032); pocket.scale.set(0.8, 1.0, 0.55); J.hL.add(pocket);
+
+  // Legs with ankle joints for mound footing
   for (const side of ['R', 'L']) {
-    const x = side === 'R' ? -0.1 : 0.1;
-    const hip = J['hip' + side] = grp(J.pelvis, x, -0.05, 0); limb(hip, 0.45, 0.075, pants);
-    const knee = J['kn' + side] = grp(hip, 0, -0.45, 0); limb(knee, 0.42, 0.058, navy);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.07, 0.26), shoe); foot.position.set(0, -0.44, 0.07); knee.add(foot);
+    const x = side === 'R' ? -0.105 : 0.105;
+    const hip = J['hip' + side] = grp(J.pelvis, x, -0.05, 0, 'YXZ'); limb(hip, 0.44, 0.076, pants);
+    const knee = J['kn' + side] = grp(hip, 0, -0.44, 0, 'XYZ'); limb(knee, 0.43, 0.058, navy);
+    const ankle = J['an' + side] = grp(knee, 0, -0.43, 0, 'XYZ');
+    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.10, 0.07, 0.26), shoe);
+    foot.position.set(0, -0.035, 0.065); ankle.add(foot);
   }
   return { root, J, handBall };
 }
 
-// Keyframes for a right-hander (mirrored for lefties). Times in seconds.
-const POSE_SET = { rz: 0, py: 0.98, pry: -1.25, sx: 0.05, sy: 0.2, rsx: -0.5, rsz: 0.35, rex: -1.7, rez: 0, lsx: -0.5, lsz: -0.35, lex: -1.7, lhx: 0, lhz: 0, lkx: 0, rhx: 0, rkx: 0 };
+// Biomechanical delivery keyframes for a right-hander (mirrored for lefties).
+// Phases: Set -> Leg Lift -> Drift/Hand Break -> Foot Plant (hip-shoulder sep) -> Max External Rotation (layback) -> Release -> Decel -> Follow-through -> Field Ready -> Set.
+const POSE_SET = {
+  rz: 0.00, py: 0.98, pry: -1.40,
+  sx: 0.08, sy: 0.05, sz: 0.00,
+  rsx: -0.55, rsy: 0.35, rsz: 0.32, rex: -1.65,
+  lsx: -0.55, lsy: -0.35, lsz: -0.32, lex: -1.65,
+  lhx: -0.07, lhz: 0.14, lkx: 0.14, lax: 0.00,
+  rhx: -0.08, rhz: -0.14, rkx: 0.16, rax: 0.00,
+};
+const T_RELEASE = 1.45, T_CYCLE = 3.55, RELEASE_RZ = 1.32;
+// Slot-independent template keyframes; sz / rsz / rsx / py adapt to ARM_SLOTS[slotKey] inside poseAt().
 const KEYS = [
+  // 0.00 & 0.38: Set on the rubber
   [0.00, POSE_SET],
-  [0.45, POSE_SET],
-  [0.95, { rz: 0, py: 0.98, pry: -1.45, sx: -0.05, sy: 0.2, rsx: -0.7, rsz: 0.3, rex: -1.8, rez: 0, lsx: -0.7, lsz: -0.3, lex: -1.8, lhx: -1.45, lhz: 0, lkx: 1.7, rhx: 0, rkx: 0.1 }],
-  [1.30, { rz: 0.75, py: 0.84, pry: -0.9, sx: 0.15, sy: 0.1, rsx: 0.35, rsz: -1.45, rex: 0, rez: -1.5, lsx: -1.4, lsz: -0.2, lex: -0.3, lhx: -0.6, lhz: 0, lkx: 0.3, rhx: 0.5, rkx: 0.5 }],
-  [1.45, { rz: 0.85, py: 0.86, pry: 0.05, sx: 0.35, sy: 0.35, rsx: -2.75, rsz: -0.35, rex: -0.1, rez: 0, lsx: -0.7, lsz: 0.15, lex: -1.9, lhx: -0.5, lhz: 0, lkx: 0.15, rhx: 0.5, rkx: 0.3 }],
-  [1.85, { rz: 0.9, py: 0.78, pry: 0.35, sx: 0.85, sy: 0.4, rsx: -0.5, rsz: 0.65, rex: -0.5, rez: 0, lsx: -0.4, lsz: 0.25, lex: -1.6, lhx: -0.75, lhz: 0, lkx: 0.35, rhx: 1.1, rkx: 1.3 }],
-  [2.60, { rz: 0.6, py: 0.9, pry: 0, sx: 0.25, sy: 0, rsx: -0.3, rsz: 0.2, rex: -0.9, rez: 0, lsx: -0.5, lsz: -0.2, lex: -1.4, lhx: -0.25, lhz: 0, lkx: 0.4, rhx: 0.2, rkx: 0.4 }],
-  [3.60, POSE_SET],
+  [0.38, POSE_SET],
+  // 0.84: Peak leg lift (balance point, coiled hips, hands calm at chest)
+  [0.84, {
+    rz: 0.02, py: 0.97, pry: -1.55,
+    sx: -0.04, sy: -0.08, sz: 0.04,
+    rsx: -0.72, rsy: 0.30, rsz: 0.28, rex: -1.80,
+    lsx: -0.72, lsy: -0.30, lsz: -0.28, lex: -1.80,
+    lhx: -1.52, lhz: 0.06, lkx: 1.65, lax: 0.20,
+    rhx: -0.10, rhz: -0.04, rkx: 0.22, rax: 0.00,
+  }],
+  // 1.16: Drift down mound + hand break (down and out)
+  [1.16, {
+    rz: 0.58, py: 0.86, pry: -1.35,
+    sx: 0.08, sy: -0.22, sz: 0.06,
+    rsx: 0.35, rsy: -0.55, rsz: -0.75, rex: -0.55,
+    lsx: -1.05, lsy: 0.15, lsz: 0.35, lex: -0.75,
+    lhx: -0.45, lhz: 0.48, lkx: 0.55, lax: 0.10,
+    rhx: 0.18, rhz: -0.38, rkx: 0.42, rax: 0.35,
+  }],
+  // 1.32: Front-foot plant — hips open ahead of shoulders (~45 deg hip-shoulder separation), arm up in power position
+  [1.32, {
+    rz: 1.18, py: 0.88, pry: -0.42,
+    sx: 0.12, sy: -0.78, sz: 0.00, _szK: 0.25, _arm: 'mer',
+    rsx: 0.18, rsy: -1.65, rsz: -1.78, rex: -1.55,
+    lsx: -1.15, lsy: 0.20, lsz: 0.10, lex: -0.95,
+    lhx: -0.68, lhz: 0.12, lkx: 0.48, lax: 0.15,
+    rhx: 0.58, rhz: -0.18, rkx: 0.35, rax: 0.45,
+  }],
+  // 1.39: Maximum External Rotation (shoulder layback) — glove tucks to ribs, chest whips open
+  [1.39, {
+    rz: 1.27, py: 0.91, pry: 0.05,
+    sx: 0.22, sy: -0.18, sz: 0.00, _szK: 0.72, _arm: 'mer', _saDip: 0.5,
+    rsx: -0.22, rsy: -2.28, rsz: -1.78, rex: -1.50,
+    lsx: -0.45, lsy: -0.15, lsz: 0.22, lex: -2.05,
+    lhx: -0.56, lhz: 0.06, lkx: 0.32, lax: 0.10,
+    rhx: 0.65, rhz: -0.10, rkx: 0.50, rax: 0.40,
+  }],
+  // 1.45: Ball release — braced front leg, contralateral trunk tilt, rapid internal rotation whip & elbow extension
+  [1.45, {
+    rz: RELEASE_RZ, py: 0.92, pry: 0.20,
+    sx: 0.38, sy: 0.16, sz: 0.00, _szK: 1.00, _arm: 'rel', _saDip: 1.0,
+    rsx: -0.46, rsy: -0.18, rsz: -1.96, rex: -0.16,
+    lsx: -0.35, lsy: -0.20, lsz: 0.24, lex: -2.10,
+    lhx: -0.46, lhz: 0.04, lkx: 0.16, lax: 0.05,
+    rhx: 0.58, rhz: -0.06, rkx: 0.68, rax: 0.35,
+  }],
+  // 1.64: Arm deceleration — pronation & cross-body sweep, back leg lifting
+  [1.64, {
+    rz: 1.40, py: 0.87, pry: 0.34,
+    sx: 0.64, sy: 0.36, sz: 0.00, _szK: 0.45, _arm: 'dec', _saDip: 0.6,
+    rsx: -0.75, rsy: 0.70, rsz: 0.46, rex: -0.55,
+    lsx: -0.32, lsy: -0.25, lsz: 0.26, lex: -1.85,
+    lhx: -0.64, lhz: 0.04, lkx: 0.26, lax: 0.08,
+    rhx: 0.95, rhz: 0.00, rkx: 1.25, rax: 0.25,
+  }],
+  // 1.98: Follow-through finish
+  [1.98, {
+    rz: 1.44, py: 0.87, pry: 0.36,
+    sx: 0.68, sy: 0.34, sz: 0.00, _arm: 'ft',
+    rsx: -0.35, rsy: 0.85, rsz: 0.62, rex: -0.85,
+    lsx: -0.40, lsy: -0.15, lsz: 0.15, lex: -1.55,
+    lhx: -0.68, lhz: 0.04, lkx: 0.34, lax: 0.10,
+    rhx: 0.80, rhz: 0.06, rkx: 1.35, rax: 0.15,
+  }],
+  // 2.58: Fielding ready position
+  [2.58, {
+    rz: 1.15, py: 0.96, pry: 0.00,
+    sx: 0.25, sy: 0.00, sz: 0.00,
+    rsx: -0.42, rsy: 0.15, rsz: 0.15, rex: -1.05,
+    lsx: -0.52, lsy: -0.15, lsz: -0.18, lex: -1.35,
+    lhx: -0.28, lhz: 0.14, lkx: 0.48, lax: 0.08,
+    rhx: -0.22, rhz: -0.14, rkx: 0.44, rax: 0.08,
+  }],
+  // 3.55: Return to set on the rubber
+  [T_CYCLE, POSE_SET],
 ];
-const T_RELEASE = 1.45, T_CYCLE = 3.6;
-const _pose = Object.assign({}, POSE_SET);
-function poseAt(t) {
+const POSE_FIELDS = Object.keys(POSE_SET);
+const _pose = Object.assign({}, POSE_SET), _ka = {}, _kb = {};
+function resolveKey(k, sl, out) {
+  for (let i = 0; i < POSE_FIELDS.length; i++) { const f = POSE_FIELDS[i]; out[f] = k[f]; }
+  if (k._szK) out.sz = sl.sz * k._szK;
+  if (k._arm === 'mer') out.rsz = sl.merRsz;
+  else if (k._arm === 'rel') { out.rsz = sl.rsz; out.rsx = sl.rsx; }
+  else if (k._arm === 'dec') out.rsz = sl.ftRsz * 0.72;
+  else if (k._arm === 'ft') out.rsz = sl.ftRsz;
+  if (k._saDip && sl.dip) {                         // lower slots drop deeper into the legs
+    const d = k._saDip * sl.dip;
+    out.py -= 0.12 * d; out.lkx += 0.22 * d; out.lhx -= 0.10 * d;
+  }
+}
+function poseAt(t, slotKey) {
+  const sl = ARM_SLOTS[slotKey || 'TQ'] || ARM_SLOTS.TQ;
   if (t <= 0) return POSE_SET;
   for (let i = 0; i < KEYS.length - 1; i++) {
     const [t0, a] = KEYS[i], [t1, b] = KEYS[i + 1];
     if (t <= t1) {
       let f = (t - t0) / (t1 - t0);
-      if (t0 !== 1.30) f = f * f * (3 - 2 * f);   // the arm whip stays linear
-      for (const k in a) _pose[k] = a[k] + (b[k] - a[k]) * f;
+      if (t0 === 1.39) f = Math.pow(f, 0.85);       // explosive internal-rotation arm whip into release
+      else if (t0 === 1.45) f = 1 - (1 - f) * (1 - f); // fast carry-out deceleration after release
+      else f = f * f * (3 - 2 * f);                 // smooth athletic flow
+      resolveKey(a, sl, _ka); resolveKey(b, sl, _kb);
+      for (let j = 0; j < POSE_FIELDS.length; j++) { const key = POSE_FIELDS[j]; _pose[key] = _ka[key] + (_kb[key] - _ka[key]) * f; }
       return _pose;
     }
   }
   return POSE_SET;
 }
-function applyPose(rig, P) {
+
+const _qPelv = new THREE.Quaternion(), _qSp = new THREE.Quaternion(), _qTorso = new THREE.Quaternion();
+const _qHeadTarget = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, 0, 0, 'YXZ'));
+const _qIdent = new THREE.Quaternion();
+const pitcherState = { levelKey: 'HS', distKey: 'MLB', hand: 'R', slotKey: 'TQ', s: 1, strideScale: 1 };
+
+function applyPose(rig, P, st) {
   const J = rig.J;
-  rig.root.position.z = P.rz;
-  J.pelvis.position.y = P.py; J.pelvis.rotation.y = P.pry;
-  J.spine.rotation.set(P.sx, P.sy, 0);
-  J.shR.rotation.set(P.rsx, 0, P.rsz); J.elR.rotation.set(P.rex, 0, P.rez);
-  J.shL.rotation.set(P.lsx, 0, P.lsz); J.elL.rotation.set(P.lex, 0, 0);
-  J.hipL.rotation.set(P.lhx, 0, P.lhz); J.knL.rotation.set(P.lkx, 0, 0);
-  J.hipR.rotation.set(P.rhx, 0, 0); J.knR.rotation.set(P.rkx, 0, 0);
+  const s = st ? st.s : 1, strideScale = st ? st.strideScale : 1;
+  const rz = P.rz * strideScale;
+  const groundY = st ? moundHeightAt(pitcher.position.x, pitcher.position.z + s * rz, st.distKey) : 0;
+  rig.root.position.set(0, groundY / s, rz);
+  J.pelvis.position.y = P.py; J.pelvis.rotation.set(0, P.pry, 0);
+  J.spine.rotation.set(P.sx, P.sy, P.sz);
+  // Keep head/eyes locked onto home plate (+Z) with 15% natural torso carry
+  _qPelv.setFromEuler(J.pelvis.rotation);
+  _qSp.setFromEuler(J.spine.rotation);
+  _qTorso.copy(_qPelv).multiply(_qSp);
+  J.head.quaternion.copy(_qTorso).invert().multiply(_qHeadTarget);
+  J.head.quaternion.slerp(_qIdent, 0.15);
+
+  J.shR.rotation.set(P.rsx, P.rsy, P.rsz); J.elR.rotation.set(P.rex, 0, 0);
+  J.shL.rotation.set(P.lsx, P.lsy, P.lsz); J.elL.rotation.set(P.lex, 0, 0);
+  J.hipL.rotation.set(P.lhx, 0, P.lhz); J.knL.rotation.set(P.lkx, 0, 0); J.anL.rotation.set(P.lax, 0, 0);
+  J.hipR.rotation.set(P.rhx, 0, P.rhz); J.knR.rotation.set(P.rkx, 0, 0); J.anR.rotation.set(P.rax, 0, 0);
 }
+
 const rig = buildPitcher();
 const pitcher = new THREE.Group();
 pitcher.add(rig.root);
 field.add(pitcher);
-const HAND_AT_RELEASE = (() => {
-  applyPose(rig, poseAt(T_RELEASE));
+
+// Measure rig geometry in neutral scale so the back foot starts on the rubber and the hand reaches level extension at T_RELEASE.
+const RIG_METRICS = (() => {
+  const v = new THREE.Vector3();
+  applyPose(rig, POSE_SET, null);
   rig.root.updateMatrixWorld(true);
-  const v = new THREE.Vector3(); rig.J.hR.getWorldPosition(v);
-  applyPose(rig, POSE_SET);
-  return v;
+  rig.J.anR.getWorldPosition(v);
+  const backFootZ = v.z;
+  const slots = {};
+  for (const k of SLOT_KEYS) {
+    const p = Object.assign({}, poseAt(T_RELEASE, k), { rz: 0 });
+    applyPose(rig, p, null);
+    rig.root.updateMatrixWorld(true);
+    rig.handBall.getWorldPosition(v);
+    slots[k] = { handZ0: v.z };
+  }
+  applyPose(rig, POSE_SET, null);
+  return { backFootZ, slots };
 })();
 
 /* ============================== CANVAS HELPERS ============================== */
@@ -472,11 +765,26 @@ function drawHud(line1, line2, color, big) {
   hudTex.needsUpdate = true;
 }
 
-function placePitcher(hand, rel) {             // scale / mirror / place him so his hand is on the release point
-  const s = rel[1] / HAND_AT_RELEASE.y, sx = hand === 'R' ? s : -s;
+const _vRel = new THREE.Vector3();
+function placePitcher(levelKey, distKey, hand, slotKey) {
+  const L = LEVELS[levelKey], D = DISTANCES[distKey], sk = ARM_SLOTS[slotKey] ? slotKey : 'TQ';
+  const s = L.bodyH / LEVELS.MLB.bodyH, sx = hand === 'R' ? s : -s;
+  const rubberX = (hand === 'R' ? -1 : 1) * Math.min(0.22 * s, D.rubberW * 0.36);
+  const desiredLocalZ = L.ext / s + RIG_METRICS.backFootZ;
+  const strideScale = THREE.MathUtils.clamp((desiredLocalZ - RIG_METRICS.slots[sk].handZ0) / RELEASE_RZ, 0.70, 1.32);
+  Object.assign(pitcherState, { levelKey, distKey, hand, slotKey: sk, s, strideScale });
   pitcher.scale.set(sx, s, s);
-  pitcher.position.set(rel[0] - sx * HAND_AT_RELEASE.x, 0, rel[2] - s * HAND_AT_RELEASE.z);
-  hud.position.set(pitcher.position.x, s * 1.85 + 0.75, pitcher.position.z - 0.5);
+  pitcher.position.set(rubberX, 0, -D.rubber - s * RIG_METRICS.backFootZ);
+  hud.position.set(0, D.moundH + s * 1.92 + 0.72, -D.rubber - 0.5);
+}
+function rigReleasePoint(levelKey, distKey, hand, slotKey) {
+  placePitcher(levelKey, distKey, hand, slotKey);
+  applyPose(rig, poseAt(T_RELEASE, pitcherState.slotKey), pitcherState);
+  field.updateMatrixWorld(true);
+  rig.handBall.getWorldPosition(_vRel);
+  field.worldToLocal(_vRel);
+  applyPose(rig, POSE_SET, pitcherState);
+  return [_vRel.x, _vRel.y, _vRel.z];
 }
 
 /* ============================== AUDIO & HAPTICS ============================== */
@@ -533,7 +841,7 @@ const THEMES = {
   light: { text: '#111d35', sub: '#42577a', dim: '#6b7f9e', accent: '#0b78b8', hoverText: '#ffffff', barOff: '#b0c2dc', press: '#8cb0d6', gold: '#9a5b00', green: '#059669' },
 };
 let T = THEMES[S.theme] || THEMES.dark;
-const CW = 1024, CH = 860, RS = 1.5;            // logical canvas size, drawn at 1.5x for sharp text in the headset
+const CW = 1024, CH = 888, RS = 1.5;            // logical canvas size, drawn at 1.5x for sharp text in the headset
 const canvas = document.createElement('canvas'); canvas.width = CW * RS; canvas.height = CH * RS;
 const ctx = canvas.getContext('2d');
 const panelTex = new THREE.CanvasTexture(canvas);
@@ -616,23 +924,30 @@ function drawLogo(cx, cy, k) {                     // the Backstop mark: a baseb
 const buttons = [];
 const onPage = (p) => () => ui.page === p;
 const rowBtns = (y, h, items) => {               // items: [id, label, selFn]; spread across the control column (x 215..984)
-  const gap = 12, w = (769 - gap * (items.length - 1)) / items.length;
+  const gap = items.length > 3 ? 10 : 12, w = (769 - gap * (items.length - 1)) / items.length;
   items.forEach(([id, label, sel], i) => buttons.push({ id, x: 215 + i * (w + gap), y, w, h, label, sel, show: onPage('main') }));
 };
 const setter = (k, v) => () => S[k] === v;
 // main page
 buttons.push({ id: 'opensettings', x: 806, y: 8, w: 190, h: 44, label: 'SETTINGS', icon: 'gear', show: onPage('main') });
-buttons.push({ id: 'reset',    x: 40,  y: 214, w: 200, h: 92, label: 'RESET', icon: 'reset', show: onPage('main') });
-buttons.push({ id: 'toggle',   x: 256, y: 214, w: 512, h: 92, label: '', hero: true, show: onPage('main') });
-buttons.push({ id: 'recenter', x: 784, y: 214, w: 200, h: 92, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
-rowBtns(322, 62, Object.keys(DISTANCES).map(k => ['dist_' + k, k === 'MLB' ? "MLB  60' 6\"" : "LITTLE LEAGUE  46'", setter('dist', k)]));
-buttons.push({ id: 'lvprev', x: 215, y: 400, w: 80, h: 62, label: '◀', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) <= 0 });
-buttons.push({ id: 'lvnext', x: 904, y: 400, w: 80, h: 62, label: '▶', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) >= LEVEL_KEYS.length - 1 });
-rowBtns(478, 62, [['hand_R', 'RIGHT', setter('hand', 'R')], ['hand_L', 'LEFT', setter('hand', 'L')], ['hand_MIX', 'MIX BOTH', setter('hand', 'MIX')]]);
-buttons.push({ id: 'openpitches', x: 215, y: 556, w: 769, h: 62, label: () => pitchSummary(), icon: 'ball', show: onPage('main') });
-rowBtns(634, 62, [['loc_STRIKES', 'STRIKES ONLY', setter('loc', 'STRIKES')], ['loc_MIXED', 'GAME MIX', setter('loc', 'MIXED')], ['loc_BLOCK', 'BLOCKING DRILL', setter('loc', 'BLOCK')]]);
-rowBtns(712, 62, [['pace_AUTO5', 'EVERY 5 S', setter('pace', 'AUTO5')], ['pace_AUTO8', 'EVERY 8 S', setter('pace', 'AUTO8')], ['pace_DEMAND', 'ON DEMAND', setter('pace', 'DEMAND')]]);
-buttons.push({ id: 'menuhome', x: 40, y: 790, w: 300, h: 52, label: 'MENU HOME', icon: 'home', show: onPage('main') });
+buttons.push({ id: 'reset',    x: 40,  y: 212, w: 200, h: 86, label: 'RESET', icon: 'reset', show: onPage('main') });
+buttons.push({ id: 'toggle',   x: 256, y: 212, w: 512, h: 86, label: '', hero: true, show: onPage('main') });
+buttons.push({ id: 'recenter', x: 784, y: 212, w: 200, h: 86, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
+rowBtns(312, 56, Object.keys(DISTANCES).map(k => ['dist_' + k, k === 'MLB' ? "MLB  60' 6\"" : "LITTLE LEAGUE  46'", setter('dist', k)]));
+buttons.push({ id: 'lvprev', x: 215, y: 380, w: 80, h: 56, label: '◀', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) <= 0 });
+buttons.push({ id: 'lvnext', x: 904, y: 380, w: 80, h: 56, label: '▶', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) >= LEVEL_KEYS.length - 1 });
+rowBtns(448, 56, [['hand_R', 'RIGHT', setter('hand', 'R')], ['hand_L', 'LEFT', setter('hand', 'L')], ['hand_MIX', 'MIX BOTH', setter('hand', 'MIX')]]);
+rowBtns(516, 56, [
+  ['slot_OH', 'OVERHAND', setter('slot', 'OH')],
+  ['slot_TQ', '3/4', setter('slot', 'TQ')],
+  ['slot_L34', 'LOW 3/4', setter('slot', 'L34')],
+  ['slot_SA', 'SIDEARM', setter('slot', 'SA')],
+  ['slot_MIX', 'MIX', setter('slot', 'MIX')],
+]);
+buttons.push({ id: 'openpitches', x: 215, y: 584, w: 769, h: 56, label: () => pitchSummary(), icon: 'ball', show: onPage('main') });
+rowBtns(652, 56, [['loc_STRIKES', 'STRIKES ONLY', setter('loc', 'STRIKES')], ['loc_MIXED', 'GAME MIX', setter('loc', 'MIXED')], ['loc_BLOCK', 'BLOCKING DRILL', setter('loc', 'BLOCK')]]);
+rowBtns(720, 56, [['pace_AUTO5', 'EVERY 5 S', setter('pace', 'AUTO5')], ['pace_AUTO8', 'EVERY 8 S', setter('pace', 'AUTO8')], ['pace_DEMAND', 'ON DEMAND', setter('pace', 'DEMAND')]]);
+buttons.push({ id: 'menuhome', x: 40, y: 804, w: 300, h: 52, label: 'MENU HOME', icon: 'home', show: onPage('main') });
 
 // settings page: one row per setting, the value button cycles it
 const onoff = (k) => () => S[k] ? 'ON' : 'OFF';
@@ -658,11 +973,11 @@ PRESETS.forEach(([id, label, keys], i) => buttons.push({ id, x: 40 + i * 239, y:
   sel: () => Object.keys(PITCHES).every(k => !!S.pitches[k] === keys.includes(k)) }));
 Object.keys(PITCHES).forEach((k, i) => buttons.push({ id: 'pt_' + k, x: 40 + (i % 3) * 322, y: 192 + Math.floor(i / 3) * 146, w: 300, h: 134,
   label: PITCHES[k].name.toUpperCase(), tile: k, sel: () => !!S.pitches[k], show: onPage('pitches') }));
-buttons.push({ id: 'pageback', x: 40, y: 772, w: 944, h: 66, label: 'BACK', show: () => ui.page === 'settings' || ui.page === 'pitches' });
+buttons.push({ id: 'pageback', x: 40, y: 796, w: 944, h: 66, label: 'BACK', show: () => ui.page === 'settings' || ui.page === 'pitches' });
 
 // session summary page
-buttons.push({ id: 'sumdone', x: 40,  y: 772, w: 460, h: 66, label: 'DONE  (clear stats)', show: onPage('summary') });
-buttons.push({ id: 'sumkeep', x: 524, y: 772, w: 460, h: 66, label: 'KEEP GOING', show: onPage('summary') });
+buttons.push({ id: 'sumdone', x: 40,  y: 796, w: 460, h: 66, label: 'DONE  (clear stats)', show: onPage('summary') });
+buttons.push({ id: 'sumkeep', x: 524, y: 796, w: 460, h: 66, label: 'KEEP GOING', show: onPage('summary') });
 
 function pitchSummary() {
   const on = Object.keys(PITCHES).filter(k => S.pitches[k]);
@@ -730,7 +1045,8 @@ function drawMain() {
   fitFont(hero, 800, 76, 560, 'ui-monospace, Menlo, Consolas, monospace');
   ctx.fillText(hero, 512, 116);
   ctx.fillStyle = T.sub; ctx.font = '700 16px system-ui, sans-serif';
-  ctx.fillText(total ? 'CAUGHT  (CLEAN + PICKS)' : LEVELS[S.level].label.toUpperCase() + '  ·  ' + (S.dist === 'MLB' ? "60' 6\"" : "46'") + '  ·  ' + ({ R: 'RIGHTY', L: 'LEFTY', MIX: 'RIGHTY + LEFTY' })[S.hand], 512, 154);
+  const slotLbl = S.slot === 'MIX' ? 'MIX SLOTS' : ARM_SLOTS[S.slot].short;
+  ctx.fillText(total ? 'CAUGHT  (CLEAN + PICKS)' : LEVELS[S.level].label.toUpperCase() + '  ·  ' + (S.dist === 'MLB' ? "60' 6\"" : "46'") + '  ·  ' + ({ R: 'RIGHTY', L: 'LEFTY', MIX: 'RIGHTY + LEFTY' })[S.hand] + '  ·  ' + slotLbl, 512, 154);
 
   // pill badges
   const pct = total ? Math.round(100 * ok / total) : 0;
@@ -753,21 +1069,21 @@ function drawMain() {
   });
 
   // row labels
-  ctx.textAlign = 'left'; ctx.fillStyle = T.sub; ctx.font = '700 22px system-ui, sans-serif';
-  [['DISTANCE', 322], ['LEVEL', 400], ['PITCHER', 478], ['PITCHES', 556], ['LOCATION', 634], ['PACE', 712]].forEach(([t, y]) => ctx.fillText(t, 40, y + 32));
+  ctx.textAlign = 'left'; ctx.fillStyle = T.sub; ctx.font = '700 21px system-ui, sans-serif';
+  [['DISTANCE', 312], ['LEVEL', 380], ['PITCHER', 448], ['ARM SLOT', 516], ['PITCHES', 584], ['LOCATION', 652], ['PACE', 720]].forEach(([t, y]) => ctx.fillText(t, 40, y + 29));
 
   // level stepper readout
   const L = LEVELS[S.level];
-  card(303, 400, 593, 62, 20, true);
-  ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = '800 25px system-ui, sans-serif';
-  ctx.fillText(L.label.toUpperCase(), 599, 422);
-  ctx.fillStyle = T.sub; ctx.font = '600 16px system-ui, sans-serif';
-  ctx.fillText('typical fastball ' + L.fb + ' mph  ·  level ' + (LEVEL_KEYS.indexOf(S.level) + 1) + ' of ' + LEVEL_KEYS.length, 599, 446);
+  card(303, 380, 593, 56, 18, true);
+  ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = '800 23px system-ui, sans-serif';
+  ctx.fillText(L.label.toUpperCase(), 599, 400);
+  ctx.fillStyle = T.sub; ctx.font = '600 15px system-ui, sans-serif';
+  ctx.fillText('typical fastball ' + L.fb + ' mph  ·  level ' + (LEVEL_KEYS.indexOf(S.level) + 1) + ' of ' + LEVEL_KEYS.length, 599, 423);
 
   // footer tip
   ctx.textAlign = 'right'; ctx.fillStyle = T.dim; ctx.font = '500 16px system-ui, sans-serif';
-  ctx.fillText(S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 808);
-  ctx.fillText('Grab the panel background to move it', 984, 830);
+  ctx.fillText(S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 820);
+  ctx.fillText('Grab the panel background to move it', 984, 842);
 }
 
 function drawPage() {
@@ -884,6 +1200,7 @@ function pressButton(id) {
     if (i >= 0 && i < LEVEL_KEYS.length) S.level = LEVEL_KEYS[i];
   } else if (id.startsWith('dist_')) S.dist = id.slice(5);
   else if (id.startsWith('hand_')) S.hand = id.slice(5);
+  else if (id.startsWith('slot_')) S.slot = id.slice(5);
   else if (id.startsWith('loc_')) S.loc = id.slice(4);
   else if (id.startsWith('pace_')) { S.pace = id.slice(5); if (S.pace !== 'DEMAND') game.nextAt = Math.max(game.nextAt, now + 1); }
   else if (id.startsWith('pt_')) {
@@ -895,6 +1212,7 @@ function pressButton(id) {
     const r = SETROWS.find(q => q.id === id); if (r) r.act();
   }
   saveSettings();
+  updateMound();
   updateZoneAid();
   if (game.phase !== 'windup') idlePitcher();
   drawPanel();
@@ -1047,29 +1365,32 @@ function makePitch() {
   const key = keys[Math.floor(Math.random() * keys.length)];
   const P = PITCHES[key], L = LEVELS[S.level];
   const hand = S.hand === 'MIX' ? (Math.random() < 0.5 ? 'R' : 'L') : S.hand;
+  const slot = S.slot === 'MIX' ? SLOT_KEYS[Math.floor(Math.random() * SLOT_KEYS.length)] : S.slot;
   const mph = (L.fb + gauss() * L.sd) * P.velo * (1 + (Math.random() - 0.5) * 0.02);
-  const spin = spinFor(P, mph, L.spinK, hand, P.eff * L.effK);
+  const spin = spinFor(P, mph, L.spinK, hand, P.eff * L.effK, slot);
   const wob = (Math.random() - 0.5) * 0.28, cw = Math.cos(wob), sw = Math.sin(wob);   // +/- 8 degrees of spin-axis wobble
   const ax = spin.ax * cw - spin.ay * sw, ay = spin.ax * sw + spin.ay * cw; spin.ax = ax; spin.ay = ay;
-  const rel = releasePoint(S.level, S.dist, hand), base = rel.slice();
-  rel[0] += (Math.random() - 0.5) * 0.06; rel[1] += (Math.random() - 0.5) * 0.05;
+  const base = rigReleasePoint(S.level, S.dist, hand, slot);
+  const rel = [base[0] + (Math.random() - 0.5) * 0.04, base[1] + (Math.random() - 0.5) * 0.04, base[2]];
   const tg = pickTarget(key, L);
   const v0 = aimPitch(rel, [tg.x, tg.y, PLATE_FRONT_Z], mph * MPH, spin);
   if (P.knuckle) spin.flutter = makeFlutter(Math.random, mph * MPH);
   const br = measureBreak(rel, v0, spin);
-  return { key, P, hand, mph, spin, rel, base, v0, br };
+  return { key, P, hand, slot, tempo: L.tempo, mph, spin, rel, base, v0, br };
 }
 function idlePitcher() {
   const hand = S.hand === 'L' ? 'L' : 'R';
-  placePitcher(hand, releasePoint(S.level, S.dist, hand));
-  applyPose(rig, POSE_SET);
+  const slot = S.slot === 'MIX' ? 'TQ' : S.slot;
+  placePitcher(S.level, S.dist, hand, slot);
+  applyPose(rig, POSE_SET, pitcherState);
   rig.handBall.visible = true;
 }
 function ballDone() { const b = game.ball; return !b || (b.resolved && game.now - b.resolvedAt > 0.8); }
 function requestPitch() { if (game.mode === 'running' && game.phase === 'wait' && ballDone()) game.demand = true; }
 function startWindup(now) {
   game.pitch = makePitch();
-  placePitcher(game.pitch.hand, game.pitch.base);
+  placePitcher(S.level, S.dist, game.pitch.hand, game.pitch.slot);
+  applyPose(rig, POSE_SET, pitcherState);
   game.phase = 'windup'; game.windupStart = now; game.launched = false;
   rig.handBall.visible = true;
   drawHud(null);
@@ -1088,10 +1409,11 @@ function describe(p) {
   const h = Math.round(p.br.dx * armX), v = Math.round(p.br.dy);
   const hTxt = h === 0 ? '0" side' : `${Math.abs(h)}" ${h > 0 ? 'arm-side' : 'glove-side'}`;
   const plate = Math.round(p.br.plateSpeed / MPH);
+  const slotTxt = ARM_SLOTS[p.slot] ? ARM_SLOTS[p.slot].short : '';
   return {
     head: `${p.P.short} ${Math.round(p.mph)} MPH`,
-    sub: p.P.knuckle ? `${p.hand}HP · flutter ${Math.round(Math.hypot(p.br.dx, p.br.dy))}" · ${plate} at plate`
-                     : `${p.hand}HP · IVB ${v > 0 ? '+' : ''}${v}", ${hTxt} · ${plate} at plate`,
+    sub: p.P.knuckle ? `${p.hand}HP ${slotTxt} · flutter ${Math.round(Math.hypot(p.br.dx, p.br.dy))}" · ${plate} at plate`
+                     : `${p.hand}HP ${slotTxt} · IVB ${v > 0 ? '+' : ''}${v}", ${hTxt} · ${plate} at plate`,
   };
 }
 function resolve(result, o) {
@@ -1250,12 +1572,12 @@ renderer.setAnimationLoop((time) => {
     else if (now >= game.nextAt) startWindup(now);
   }
   if (game.phase === 'windup') {
-    const t = now - game.windupStart;
-    applyPose(rig, poseAt(t));
+    const t = (now - game.windupStart) * game.pitch.tempo;
+    applyPose(rig, poseAt(t, game.pitch.slot), pitcherState);
     if (!game.launched && t >= T_RELEASE) launch(now);
     if (t >= T_CYCLE) {
       game.phase = 'wait';
-      applyPose(rig, POSE_SET); rig.handBall.visible = true;
+      applyPose(rig, POSE_SET, pitcherState); rig.handBall.visible = true;
       game.nextAt = game.windupStart + (PACE_SEC[S.pace] || 8);
     }
   }
@@ -1303,6 +1625,7 @@ enterBtn.addEventListener('click', async () => {
 });
 
 /* ============================== BOOT ============================== */
+updateMound();
 updateZoneAid();
 idlePitcher();
 drawHud(null);
