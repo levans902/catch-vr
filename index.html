@@ -307,7 +307,7 @@ const DEFAULTS = {
   dist: 'MLB', level: 'HS', hand: 'R', slot: 'TQ',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
-  showMitt: true, fieldLane: 'KEYHOLE', battersEye: true,
+  showMitt: false, fieldLane: 'KEYHOLE', battersEye: true, zoneOff: 0,
   aidZone: false, aidCatch: false, aidInfo: true,
   theme: 'dark', sound: true, haptics: true, fade: true, countdown: true,
   panel: null,                       // where you dragged the menu (plate coordinates), or null = default spot
@@ -325,6 +325,8 @@ try {
     if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
     if (S.slot !== 'MIX' && !ARM_SLOTS[S.slot]) S.slot = DEFAULTS.slot;
     if (!LANE_KEYS.includes(S.fieldLane)) S.fieldLane = DEFAULTS.fieldLane;
+    if (!Number.isFinite(S.zoneOff)) S.zoneOff = 0;
+    else S.zoneOff = Math.max(-8, Math.min(12, Math.round(S.zoneOff / 2) * 2));
     if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
     if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
   }
@@ -795,8 +797,14 @@ function updateMound() {
 const zoneLine = new THREE.LineLoop(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fd1ff, transparent: true, opacity: 0.7 }));
 zoneLine.visible = false;
 field.add(zoneLine);
+function zoneBounds(L) {
+  const off = (S.zoneOff || 0) * INCH;
+  const h = L.zone[1] - L.zone[0];
+  const zb = Math.max(0.10, L.zone[0] + off);
+  return [zb, zb + h];
+}
 function updateZoneAid() {
-  const [zb, zt] = LEVELS[S.level].zone, hx = 8.5 * INCH;
+  const [zb, zt] = zoneBounds(LEVELS[S.level]), hx = 8.5 * INCH;
   zoneLine.geometry.setFromPoints([
     new THREE.Vector3(-hx, zb, PLATE_FRONT_Z), new THREE.Vector3(hx, zb, PLATE_FRONT_Z),
     new THREE.Vector3(hx, zt, PLATE_FRONT_Z), new THREE.Vector3(-hx, zt, PLATE_FRONT_Z),
@@ -1454,7 +1462,7 @@ const THEMES = {
   light: { text: '#111d35', sub: '#42577a', dim: '#6b7f9e', accent: '#0b78b8', hoverText: '#ffffff', barOff: '#b0c2dc', press: '#8cb0d6', gold: '#9a5b00', green: '#059669' },
 };
 let T = THEMES[S.theme] || THEMES.dark;
-const CW = 1024, CH = 888, RS = 1.5;            // logical canvas size, drawn at 1.5x for sharp text in the headset
+const CW = 1024, CH = 920, RS = 1.5;            // logical canvas size, drawn at 1.5x for sharp text in the headset
 const canvas = document.createElement('canvas'); canvas.width = CW * RS; canvas.height = CH * RS;
 const ctx = canvas.getContext('2d');
 const panelTex = new THREE.CanvasTexture(canvas);
@@ -1560,9 +1568,9 @@ rowBtns(516, 56, [
 buttons.push({ id: 'openpitches', x: 215, y: 584, w: 769, h: 56, label: () => pitchSummary(), icon: 'ball', show: onPage('main') });
 rowBtns(652, 56, [['loc_STRIKES', 'STRIKES ONLY', setter('loc', 'STRIKES')], ['loc_MIXED', 'GAME MIX', setter('loc', 'MIXED')], ['loc_BLOCK', 'BLOCKING DRILL', setter('loc', 'BLOCK')]]);
 rowBtns(720, 56, [['pace_AUTO5', 'EVERY 5 S', setter('pace', 'AUTO5')], ['pace_AUTO8', 'EVERY 8 S', setter('pace', 'AUTO8')], ['pace_DEMAND', 'ON DEMAND', setter('pace', 'DEMAND')]]);
-buttons.push({ id: 'menuhome', x: 40, y: 804, w: 300, h: 52, label: 'MENU HOME', icon: 'home', show: onPage('main') });
+buttons.push({ id: 'menuhome', x: 40, y: 832, w: 300, h: 52, label: 'MENU HOME', icon: 'home', show: onPage('main') });
 
-// settings page: one row per setting, the value button cycles it
+// settings page: one row per setting, the value button cycles it (or stepper for zone height)
 const onoff = (k) => () => S[k] ? 'ON' : 'OFF';
 const cycle = (k, vals) => () => { S[k] = vals[(vals.indexOf(S[k]) + 1) % vals.length]; };
 const flip = (k) => () => { S[k] = !S[k]; };
@@ -1573,6 +1581,7 @@ const SETROWS = [
   { id: 'set_lane',      title: 'FIELD LANE',         sub: 'diamond keyhole lane & home-plate circle',    val: () => LANE_LABELS[S.fieldLane], act: cycle('fieldLane', LANE_KEYS) },
   { id: 'set_eye',       title: "BATTER'S EYE",       sub: 'dark stadium backdrop behind the mound',      val: onoff('battersEye'), act: flip('battersEye') },
   { id: 'set_zone',      title: 'STRIKE ZONE',        sub: 'outline at the front of the plate',           val: onoff('aidZone'), act: flip('aidZone') },
+  { id: 'set_zoff',      title: 'ZONE HEIGHT',        sub: 'shift strike zone up or down (in inches)',    stepper: true },
   { id: 'set_czone',     title: 'CATCH ZONE',         sub: 'show your catch area as a faint sphere',      val: onoff('aidCatch'), act: flip('aidCatch') },
   { id: 'set_info',      title: 'PITCH INFO',         sub: 'speed and break above the pitcher',           val: onoff('aidInfo'), act: flip('aidInfo') },
   { id: 'set_theme',     title: 'THEME',              sub: 'dark or light menu',                          val: () => S.theme.toUpperCase(), act: () => { S.theme = S.theme === 'dark' ? 'light' : 'dark'; T = THEMES[S.theme]; } },
@@ -1581,7 +1590,15 @@ const SETROWS = [
   { id: 'set_fade',      title: 'MENU AUTO-FADE',     sub: 'dims the menu while you catch',               val: onoff('fade'), act: flip('fade') },
   { id: 'set_countdown', title: 'START COUNTDOWN',     sub: '3, 2, 1 above the pitcher before you start',  val: onoff('countdown'), act: flip('countdown') },
 ];
-SETROWS.forEach((r, i) => buttons.push({ id: r.id, x: 664, y: 108 + i * 49, w: 320, h: 42, label: r.val, show: onPage('settings') }));
+SETROWS.forEach((r, i) => {
+  const y = 108 + i * 48;
+  if (r.stepper) {
+    buttons.push({ id: 'set_zdown', x: 664, y, w: 78, h: 41, label: '−', show: onPage('settings'), off: () => S.zoneOff <= -8 });
+    buttons.push({ id: 'set_zup',   x: 906, y, w: 78, h: 41, label: '+', show: onPage('settings'), off: () => S.zoneOff >= 12 });
+  } else {
+    buttons.push({ id: r.id, x: 664, y, w: 320, h: 41, label: r.val, show: onPage('settings') });
+  }
+});
 
 // pitch types page
 const PRESETS = [['preset_all', 'ALL', Object.keys(PITCHES)], ['preset_fast', 'FASTBALLS', ['FF', 'SI', 'FC']], ['preset_break', 'BREAKING', ['SL', 'ST', 'CU']], ['preset_off', 'OFF-SPEED', ['CH', 'FS', 'KN']]];
@@ -1589,11 +1606,11 @@ PRESETS.forEach(([id, label, keys], i) => buttons.push({ id, x: 40 + i * 239, y:
   sel: () => Object.keys(PITCHES).every(k => !!S.pitches[k] === keys.includes(k)) }));
 Object.keys(PITCHES).forEach((k, i) => buttons.push({ id: 'pt_' + k, x: 40 + (i % 3) * 322, y: 192 + Math.floor(i / 3) * 146, w: 300, h: 134,
   label: PITCHES[k].name.toUpperCase(), tile: k, sel: () => !!S.pitches[k], show: onPage('pitches') }));
-buttons.push({ id: 'pageback', x: 40, y: 796, w: 944, h: 66, label: 'BACK', show: () => ui.page === 'settings' || ui.page === 'pitches' });
+buttons.push({ id: 'pageback', x: 40, y: 828, w: 944, h: 66, label: 'BACK', show: () => ui.page === 'settings' || ui.page === 'pitches' });
 
 // session summary page
-buttons.push({ id: 'sumdone', x: 40,  y: 796, w: 460, h: 66, label: 'DONE  (clear stats)', show: onPage('summary') });
-buttons.push({ id: 'sumkeep', x: 524, y: 796, w: 460, h: 66, label: 'KEEP GOING', show: onPage('summary') });
+buttons.push({ id: 'sumdone', x: 40,  y: 828, w: 460, h: 66, label: 'DONE  (clear stats)', show: onPage('summary') });
+buttons.push({ id: 'sumkeep', x: 524, y: 828, w: 460, h: 66, label: 'KEEP GOING', show: onPage('summary') });
 
 function pitchSummary() {
   const on = Object.keys(PITCHES).filter(k => S.pitches[k]);
@@ -1698,8 +1715,8 @@ function drawMain() {
 
   // footer tip
   ctx.textAlign = 'right'; ctx.fillStyle = T.dim; ctx.font = '500 16px system-ui, sans-serif';
-  ctx.fillText(S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 820);
-  ctx.fillText('Grab the panel background to move it', 984, 842);
+  ctx.fillText(S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 848);
+  ctx.fillText('Grab the panel background to move it', 984, 870);
 }
 
 function drawPage() {
@@ -1707,13 +1724,19 @@ function drawPage() {
   if (ui.page === 'settings') {
     title('SETTINGS');
     SETROWS.forEach((r, i) => {
-      const y = 108 + i * 49;
+      const y = 108 + i * 48;
       ctx.textAlign = 'left'; ctx.fillStyle = T.text; ctx.font = '700 19px system-ui, sans-serif'; ctx.fillText(r.title, 40, y + 13);
       ctx.fillStyle = T.sub; ctx.font = '600 13.5px system-ui, sans-serif'; ctx.fillText(r.sub, 40, y + 32);
+      if (r.stepper) {
+        card(748, y, 152, 41, 14, S.zoneOff !== 0);
+        ctx.textAlign = 'center'; ctx.fillStyle = T.text; ctx.font = '800 19px system-ui, sans-serif';
+        const lbl = S.zoneOff === 0 ? 'DEFAULT' : (S.zoneOff > 0 ? '+' : '') + S.zoneOff + '"';
+        ctx.fillText(lbl, 824, y + 21);
+      }
     });
-    drawLogo(66, 766, 0.88);
+    drawLogo(66, 798, 0.88);
     ctx.textAlign = 'left'; ctx.fillStyle = T.dim; ctx.font = '600 15px system-ui, sans-serif';
-    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 767);
+    ctx.fillText('BACKSTOP MR  ·  pitch movement tuned to MLB Statcast averages', 92, 799);
   } else if (ui.page === 'pitches') {
     title('PITCH TYPES');
     const n = Object.keys(PITCHES).filter(k => S.pitches[k]).length;
@@ -1824,8 +1847,10 @@ function pressButton(id) {
     if (!Object.keys(PITCHES).some(q => S.pitches[q])) S.pitches[k] = true;    // always keep at least one
   } else if (id.startsWith('preset_')) {
     const p = PRESETS.find(q => q[0] === id); Object.keys(PITCHES).forEach(k => { S.pitches[k] = p[2].includes(k); });
+  } else if (id === 'set_zdown' || id === 'set_zup') {
+    S.zoneOff = Math.max(-8, Math.min(12, S.zoneOff + (id === 'set_zup' ? 2 : -2)));
   } else {
-    const r = SETROWS.find(q => q.id === id); if (r) r.act();
+    const r = SETROWS.find(q => q.id === id); if (r && r.act) r.act();
   }
   saveSettings();
   updateMound();
@@ -2186,7 +2211,7 @@ const game = { mode: 'idle', cdT: 0, cdNum: 0, phase: 'wait', windupStart: 0, ne
 
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 function pickTarget(key, L) {
-  const [zb, zt] = L.zone, hx = 8.5 * INCH, r = Math.random;
+  const [zb, zt] = zoneBounds(L), hx = 8.5 * INCH, r = Math.random;
   const breaking = ['CU', 'SL', 'ST', 'FS', 'CH', 'KN'].includes(key);
   const dirtP = S.loc === 'BLOCK' ? 0.6 : S.loc === 'MIXED' ? (breaking ? 0.18 : 0.05) : 0;
   if (r() < dirtP) return { x: (r() * 2 - 1) * 0.45, y: -0.05 - r() * 0.3 };
