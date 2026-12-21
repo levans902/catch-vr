@@ -2045,7 +2045,16 @@ const inputs = [0, 1].map((i) => {
 const _a = new THREE.Vector3(), _b = new THREE.Vector3(), _c = new THREE.Vector3(), _d = new THREE.Vector3();
 const _vX = new THREE.Vector3(), _vY = new THREE.Vector3(), _vZ = new THREE.Vector3(), _mBasis = new THREE.Matrix4();
 const _q = new THREE.Quaternion(), _qFieldInv = new THREE.Quaternion(), _qGrip = new THREE.Quaternion(), _axis = new THREE.Vector3();
-const _qCtrlFix = new THREE.Quaternion().setFromEuler(new THREE.Euler(-0.18, Math.PI, 0, 'YXZ'));
+// Controller grip-space -> mitt-space offsets for natural catcher hold:
+// Face buttons face toward catcher (-Z_mitt), index trigger faces pitcher (+Z_mitt), middle-finger grip button points down (-Y_mitt).
+const makeCtrlMittQ = (isRight) => {
+  const a = 40 * Math.PI / 180, sa = Math.sin(a), ca = Math.cos(a);
+  const z = new THREE.Vector3(0, -sa, -ca);                           // open pocket out the index-trigger side, opposite face buttons
+  const y = new THREE.Vector3(isRight ? 1 : -1, 0, 0);                // top of mitt opposite the middle-finger grip button (+X left / -X right)
+  const x = new THREE.Vector3().crossVectors(y, z).normalize();       // thumb aligns to head/thumbstick end on both left and right hands
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+};
+const _qCtrlL = makeCtrlMittQ(false), _qCtrlR = makeCtrlMittQ(true);
 const _pocketOff = new THREE.Vector3();
 function mittAllowed(o) {
   if (S.mitt === 'ANY' || !o.source) return true;
@@ -2083,7 +2092,7 @@ function updateCatchPoint(o, dt) {
       o.grip.getWorldPosition(o.cur); o.valid = true;         // grip = palm of the hand holding it
       o.grip.getWorldQuaternion(_qGrip);
       field.getWorldQuaternion(_qFieldInv).invert();
-      o.mittGroup.quaternion.copy(_qFieldInv).multiply(_qGrip).multiply(_qCtrlFix);
+      o.mittGroup.quaternion.copy(_qFieldInv).multiply(_qGrip).multiply(isRight ? _qCtrlR : _qCtrlL);
     }
   }
   if (o.valid) field.worldToLocal(o.cur);
