@@ -304,7 +304,7 @@ calibrate();
 
 /* ============================== SETTINGS & STATS ============================== */
 const DEFAULTS = {
-  dist: 'MLB', level: 'MLB', hand: 'R', slot: 'TQ', mode: 'FREE',
+  dist: 'MLB', level: 'MLB', hand: 'R', slot: 'TQ', mode: 'CALL',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
   showMitt: true, fieldLane: 'KEYHOLE', battersEye: true, zoneOff: 0,
@@ -315,14 +315,14 @@ const DEFAULTS = {
 };
 const LANE_KEYS = ['KEYHOLE', 'DIRT', 'GRASS', 'TURF', 'OFF'];
 const LANE_LABELS = { KEYHOLE: 'KEYHOLE', DIRT: 'ALL DIRT', GRASS: 'DARK GRASS', TURF: 'BULLPEN TURF', OFF: 'OFF' };
-const MODE_KEYS = ['FREE', 'BULLPEN', 'ATBAT', 'CALL'];
+const MODE_KEYS = ['CALL', 'FREE', 'BULLPEN', 'ATBAT'];
 const CALL_SIGMA = { MLB: 0.036, College: 0.046, HS: 0.058, U15: 0.068, U13: 0.078, U11: 0.090 };
 const NOD_DUR = 1.15;
 const BATTER_KEYS = ['OFF', 'R', 'L', 'MIX'];
 const BATTER_LABELS = { OFF: 'OFF', R: 'RIGHTY', L: 'LEFTY', MIX: 'MIX R / L' };
 const DELIVERY_KEYS = ['STRETCH', 'WINDUP', 'MIX'];
 const BULLPEN_LEN = 25;
-const SAVE_KEY = 'backstopMR.settings.v2';
+const SAVE_KEY = 'backstopMR.settings.v3';
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
   const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
@@ -330,8 +330,8 @@ try {
     for (const k of Object.keys(DEFAULTS)) if (k !== 'pitches' && saved[k] !== undefined) S[k] = saved[k];
     if (saved.pitches) for (const k of Object.keys(DEFAULTS.pitches)) if (typeof saved.pitches[k] === 'boolean') S.pitches[k] = saved.pitches[k];
   } else {
-    const legacy = JSON.parse(localStorage.getItem('backstopMR.settings') || 'null');
-    if (legacy && legacy.panel) S.panel = legacy.panel;
+    const prev = JSON.parse(localStorage.getItem('backstopMR.settings.v2') || localStorage.getItem('backstopMR.settings') || 'null');
+    if (prev && prev.panel) S.panel = prev.panel;
   }
   if (!LEVELS[S.level]) S.level = DEFAULTS.level;
   if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
@@ -2001,10 +2001,10 @@ buttons.push({ id: 'reset',    x: 40,  y: 210, w: 200, h: 84, label: 'STATS', ic
 buttons.push({ id: 'toggle',   x: 256, y: 210, w: 512, h: 84, label: '', hero: true, show: onPage('main') });
 buttons.push({ id: 'recenter', x: 784, y: 210, w: 200, h: 84, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
 rowBtns(306, 52, [
+  ['mode_CALL', 'PITCH CALL', setter('mode', 'CALL')],
   ['mode_FREE', 'FREE PLAY', setter('mode', 'FREE')],
   ['mode_BULLPEN', '25-PITCH', setter('mode', 'BULLPEN')],
   ['mode_ATBAT', 'LIVE AB', setter('mode', 'ATBAT')],
-  ['mode_CALL', 'PITCH CALL', setter('mode', 'CALL')],
 ]);
 rowBtns(368, 52, Object.keys(DISTANCES).map(k => ['dist_' + k, k === 'MLB' ? "MLB  60' 6\"" : "LITTLE LEAGUE  46'", setter('dist', k)]));
 buttons.push({ id: 'lvprev', x: 215, y: 430, w: 80, h: 52, label: '◀', show: onPage('main'), off: () => LEVEL_KEYS.indexOf(S.level) <= 0 });

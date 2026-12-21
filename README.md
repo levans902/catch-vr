@@ -20,7 +20,10 @@ There's nothing to install. The whole game is one `index.html` file, plus a few 
 
 - **Mixed reality (passthrough).** You stay in your real room. Only the pitcher, pitcher's mound, home plate, ball, menu, and optional field lane / batter's eye are drawn.
 - **Regulation pitcher's mound & optional ball-tracking lane** with pitching rubber, automatically switching between MLB (10" high, 18' diameter, 24" × 6" rubber) and Little League (6" high, 10' diameter, 18" × 4" rubber) dimensions. Includes a Classic Diamond-style floor lane (home-plate dirt circle with chalk batter's/catcher's boxes & foul stubs connected to the mound) in 4 styles (**Keyhole**, **All Dirt**, **Dark Grass**, **Bullpen Turf**, or **Off**) plus an optional dark-green **Batter's Eye** backdrop behind the mound for sharp ball contrast in mixed reality.
-- **Biomechanical pitching delivery & Statcast arm slots.** The pitcher uses a multi-phase delivery with hip–shoulder separation, shoulder layback (max external rotation), contralateral trunk tilt, glove tuck, braced lead leg, and eye-locked head tracking. Choose from **Overhand (~58°)**, **3/4 (~38°)**, **Low 3/4 (~22°)**, **Sidearm (~5°)**, or **Mix** right from the main menu—updating both the pitcher's mechanics and the ball's release point and spin-axis break.
+- **Biomechanical pitching delivery, full windup & Statcast arm slots.** The pitcher uses a multi-phase delivery with hip–shoulder separation, shoulder layback (max external rotation), contralateral trunk tilt, glove tuck, braced lead leg, eye-locked head tracking, and natural randomized hold timing. Switch between **Stretch**, **Windup**, or **Mix**, and choose **Overhand (~58°)**, **3/4 (~38°)**, **Low 3/4 (~22°)**, **Sidearm (~5°)**, or **Mix** right from the menu.
+- **Four training modes:** **Free Play** (endless reps), **25-Pitch Bullpen** (structured 25-pitch workout with auto-summary), **Live At-Bats** (real 0–0 to 3–2 counts, umpire strike/ball calls, strikeouts/walks, and realistic count-aware pitch sequencing), and **Pitch Call** (catcher PitchCom mode — call your pitch type and exact target on a floating 3×3 strike-zone grid + In the Dirt bar, watch the pitcher nod on the mound, and receive pitches thrown with realistic level-scaled command).
+- **Optional Batter in the Box:** Toggle a sculpted, realistic non-swinging hitter (**Off**, **Righty**, **Lefty**, or **Mix**) in road charcoal uniform, pro batting helmet, and wood bat—scaled to each age level—who loads, strides, and tracks pitches to train reading inside/outside corners past a hitter.
+- **Receiving feedback & analytics:** Glowing **plate-crossing location dot** after every pitch, **Quiet Hands** receiving/framing stick score (`STICK!` / `SMOOTH` / `DRIFT`), optional faint **ball trail**, and a **Strike-Zone Scatter Chart** on the Session Summary page.
 - **Start screen** that explains what the game trains. The in-game menu only appears after you enter mixed reality.
 - **Floating glass menu** in the same style as SickMitts VR. You can drag it anywhere and it remembers where you put it. It sits off to your right by default so it never blocks a pitch, and it dims while you catch.
 - **Two plate distances:** MLB (60'6") and Little League (46').
@@ -41,7 +44,7 @@ There's nothing to install. The whole game is one `index.html` file, plus a few 
 - **Catch with a controller or your bare hand** (hand tracking), with a sculpted 3D leather **catcher's mitt** that tracks your palm orientation, scales to your catch size, and pops/squeezes on catches. If you prefer catching with your bare real hand, turning **Catcher mitt** off automatically makes the field lane and Batter's Eye semi-transparent so your real hand remains visible through them.
 - **Blocking practice:** pitches in the dirt bounce for real. Catching one after the bounce counts as a "pick".
 - **Stats:** caught, picked, missed, catch %, current streak and best streak, plus a session summary with your catch rate for each pitch type.
-- **3-2-1 countdown** above the pitcher before you start (optional).
+- **3-2-1 countdown** banner in front of you before you start (optional).
 - **Dark and light menu themes**, click sounds, and controller haptics.
 
 ---
@@ -98,10 +101,11 @@ The menu has four pages.
 
 - **Status chip:** READY, GET READY, ● LIVE or PAUSED.
 - **Big readout:** pitches caught out of pitches thrown. Under it are pills for your streak and best streak, the last pitch's speed and type, and your catch %.
-- **RESET · START / PAUSE · RECENTER.** RESET opens the session summary.
+- **STATS · START / PAUSE · RECENTER.** STATS opens the session stats & strike-zone scatter chart (where you can also clear stats).
 
 | Option | Choices | Notes |
 |---|---|---|
+| Mode | Pitch Call *(default)*, Free Play, 25-Pitch, Live AB | *Pitch Call* opens a floating PitchCom pad in front of you to call each pitch type + 3×3 zone (or In the Dirt); *25-Pitch* runs a 25-pitch bullpen; *Live AB* adds real counts & umpire calls |
 | Distance | MLB 60'6", Little League 46' | Measured from the rubber to the back point of the plate |
 | Level | MLB, College, High School, U15, U13, U11 (◀ ▶) | Sets velocity, release height, extension, spin and strike zone |
 | Pitcher | Right, Left, Mix both | *Mix* picks a hand at random for each pitch |
@@ -114,31 +118,43 @@ The menu has four pages.
 
 Tap any of the nine pitch cards to turn it on or off. Each card shows the pitch's MLB speed, spin rate and movement. The presets are ALL, FASTBALLS, BREAKING and OFF-SPEED. At least one pitch always stays on.
 
-### Settings page (gear button)
+### Settings page (gear button — 2 tabs)
+
+**Training & Receiving tab:**
 
 | Setting | Choices | Default |
 |---|---|---|
 | Mitt hand | Left, Right, Either (only this hand can catch) | Left |
 | Catcher mitt | On / Off (3D leather mitt; Off fades lane & Batter's Eye so your real hand shows through) | On |
 | Catch size | Small 10 cm, Medium 14 cm, Large 18 cm | Medium |
+| Strike zone | On / Off (outline at the front of the plate) | On |
+| Zone height | −8" to +12" in 2" steps (shifts the strike zone & pitch targets up or down) | Default (0") |
+| Plate dot | On / Off (flashes a glowing dot where each pitch crossed the plate) | On |
+| Quiet hands | On / Off (receiving / framing stick score after clean catches) | On |
+| Pitch info | On / Off (speed, slot and break banner after each pitch) | On |
+
+**Field, Batter & Audio tab:**
+
+| Setting | Choices | Default |
+|---|---|---|
+| Batter in box | Off, Righty, Lefty, Mix R / L (realistic non-swinging hitter in the box) | Righty |
+| Delivery | Stretch, Windup, Mix (all include natural randomized hold timing) | Stretch |
 | Field lane | Keyhole, All Dirt, Dark Grass, Bullpen Turf, Off | Keyhole |
 | Batter's eye | On / Off (dark green stadium backdrop behind the mound) | On |
-| Strike zone | On / Off (outline at the front of the plate) | Off |
-| Catch zone | On / Off (faint sphere showing your catch area) | Off |
-| Pitch info | On / Off (speed and break above the pitcher) | On |
+| Ball trail | On / Off (subtle fading comet trail behind pitched balls) | Off |
 | Theme | Dark / Light | Dark |
-| Sound | On / Off | On |
+| Sound | On / Off (mitt pop, umpire calls, pitch & menu sounds) | On |
 | Controller haptics | On / Off | On |
 | Menu auto-fade | On / Off (dims the menu while you catch) | On |
-| Start countdown | On / Off (3-2-1 above the pitcher) | On |
+| Start countdown | On / Off (3-2-1 banner before you start) | On |
 
-### Session summary (from RESET)
+### Session summary (from STATS or end of 25-Pitch Bullpen)
 
-Shows your total, catch %, best streak, clean catches vs picks vs misses, and a card for each pitch type you saw with its catch rate. **DONE** clears the stats and **KEEP GOING** goes back to the session.
+Shows your total, catch %, best streak, **Quiet Hands %**, clean catches vs picks vs misses (plus `K / BB` in Live At-Bats and **% on target** in Pitch Call), a **Strike-Zone Scatter Chart** plotting every pitch location, and a breakdown card for each pitch type you saw. **DONE** clears the stats and **KEEP GOING** returns to the session.
 
 Your settings and the menu's position are saved in the browser and kept for next time.
 
-**Pitch info** puts a banner above the pitcher after every pitch. It shows the result, the pitch type, the release speed, handedness & arm slot, the speed at the plate and how much the pitch broke (for example, `RHP 3/4 · IVB +16", 8" arm-side · 86 at plate`).
+**Pitch info** puts an easy-to-read banner ~12.5 ft in front of home plate (cleanly above your pitch sightline) after every pitch. It shows the result, the pitch type, the release speed, handedness & arm slot, the speed at the plate and how much the pitch broke (for example, `RHP 3/4 · IVB +16", 8" arm-side · 86 at plate`).
 
 ---
 
@@ -159,7 +175,7 @@ The zone depends on the **Level** setting. Each level has its own top and bottom
 - Changing the distance doesn't change the zone.
 - It's fixed within a level. There's no batter, so it doesn't change with stance.
 - **Strikes only** aims every pitch inside the zone. **Game mix** adds pitches up to about 7" off each edge and a few in the dirt. Breaking balls, changeups, splitters and sinkers are aimed toward the bottom half.
-- Turn on **Strike zone** in Settings to see the outline.
+- Turn on **Strike zone** in Settings to see the outline, and use **Zone height (− / +)** in Settings to shift the zone up or down (`−8"` to `+12"` in `2"` steps) to match your crouch or batter height.
 
 ---
 
@@ -221,7 +237,7 @@ The Quest uses the icons from `manifest.webmanifest`. After uploading the icon f
 | The pitcher is off to the side | Face the way you want him and press **RECENTER**. |
 | The plate is floating or sunk into the floor | Redo your Quest boundary / floor height, then restart the game. |
 | Ball is hard to track against bright walls or floors | Turn on **Batter's eye** and switch **Field lane** in Settings to **Dark Grass** or **Bullpen Turf** for maximum contrast. |
-| Catches feel early, late or missed | Try a larger **Catch size**, check that **Mitt hand** in Settings matches the hand you're catching with, and turn on **Catch zone** to see your catch area. |
+| Catches feel early, late or missed | Try a larger **Catch size**, check that **Mitt hand** in Settings matches the hand you're catching with, or turn on **Catcher mitt** to see your exact catch point. |
 | I lost the menu | Press **MENU HOME** if you can see it. If you can't, exit and re-enter mixed reality, then press **RECENTER**. The menu follows the plate. |
 | The menu is in the way | Drag it by its background to wherever you like. It remembers the spot. |
 | Hands aren't detected | Turn on hand tracking in the Quest settings, and put the controllers down for a few seconds. |
