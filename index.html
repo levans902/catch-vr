@@ -2408,24 +2408,37 @@ function makeCatcherMitt(isRight) {
   const laceMat = new THREE.MeshStandardMaterial({ color: 0xcfa068, roughness: 0.72, envMapIntensity: 0.35 });
   const webMat = new THREE.MeshStandardMaterial({ color: 0x562a0f, bumpMap: bump, bumpScale: 0.005, roughness: 0.68, envMapIntensity: 0.48 });
 
-  const R = 0.132;                                    // realistic ~26.4 cm catcher's mitt diameter
+  const RX = 0.118, RY = 0.148;                       // elongated ~23.6 x 29.6 cm (1.25:1) pro 33.5" catcher's mitt
   const angDiff = (a, b) => Math.atan2(Math.sin(a - b), Math.cos(a - b));
-  const thThumb = isRight ? 0.10 : Math.PI - 0.10;
-  const thWeb = isRight ? 0.80 : Math.PI - 0.80;
+  const thThumb = isRight ? 0.08 : Math.PI - 0.08;
+  const thWeb = isRight ? 0.84 : Math.PI - 0.84;
   const thHeel = -Math.PI / 2;
+  const sgn = isRight ? 1 : -1;
 
   const rimShape = (th) => {
-    const web = Math.exp(-Math.pow(angDiff(th, thWeb) / 0.32, 2));
-    const heel = Math.exp(-Math.pow(angDiff(th, thHeel) / 0.58, 2));
-    const thumb = Math.exp(-Math.pow(angDiff(th, thThumb) / 0.55, 2));
-    const r = R * (1.0 + 0.04 * Math.sin(th) - 0.12 * web - 0.10 * heel);
-    const pad = 1.0 + 0.30 * thumb + 0.24 * heel - 0.36 * web;
-    return { r, pad, web };
+    const web = Math.exp(-Math.pow(angDiff(th, thWeb) / 0.30, 2));
+    const heel = Math.exp(-Math.pow(angDiff(th, thHeel) / 0.62, 2));
+    const thumb = Math.exp(-Math.pow(angDiff(th, thThumb) / 0.52, 2));
+    const top = Math.max(0, Math.sin(th));
+    const scale = 1.0 + 0.06 * top - 0.15 * web - 0.12 * heel;
+    const xTaper = 1.0 - 0.15 * heel + 0.05 * top;    // classic catcher's mitt teardrop: narrower heel, fuller upper crown
+    const rx = RX * scale * xTaper;
+    const ry = RY * scale;
+    const pad = 1.0 + 0.32 * thumb + 0.26 * heel - 0.38 * web;
+    return { rx, ry, pad, web };
+  };
+  const mittXY = (th, rho) => {
+    const { rx, ry, pad } = rimShape(th);
+    const px = Math.cos(th) * rx * rho;
+    const py = Math.sin(th) * ry * rho;
+    // Slight natural crescent lean of the upper finger-crown toward the thumb side
+    const lean = sgn * 0.010 * Math.max(0, py / RY) * rho;
+    return { x: px + lean, y: py, pad };
   };
 
   // Continuous closed cross-section from pocket center -> concave bowl -> thick rolled rim -> convex leather back
   const prof = [
-    [0.00, -0.022], [0.22, -0.020], [0.46, -0.012], [0.68, 0.004],
+    [0.00, -0.023], [0.22, -0.021], [0.46, -0.012], [0.68, 0.004],
     [0.82, 0.024],  [0.92, 0.036],  [0.99, 0.027],  [1.00, 0.010],
     [0.95, -0.010], [0.82, -0.028], [0.58, -0.042], [0.28, -0.049], [0.00, -0.051],
   ];
@@ -2436,14 +2449,12 @@ function makeCatcherMitt(isRight) {
     const isRim = iv >= 3 && iv <= 8;
     for (let iu = 0; iu <= nu; iu++) {
       const th = (iu / nu) * Math.PI * 2;
-      const { r, pad } = rimShape(th);
-      const px = Math.cos(th) * r * rho;
-      const py = Math.sin(th) * r * rho * 1.03;
+      const { x: px, y: py, pad } = mittXY(th, rho);
       // Thick crescent rim padding + natural subtle vertical cupping
       let pz = zBase > 0 ? zBase * pad : zBase * (isRim ? (0.85 + 0.15 * pad) : 1.0);
-      pz += 0.012 * Math.pow(py / R, 2) * rho;
+      pz += 0.014 * Math.pow(py / RY, 2) * rho;
       pos.push(px, py, pz);
-      uv.push(0.5 + px / (2.15 * R), 0.5 + py / (2.15 * R));
+      uv.push(0.5 + px / (2.18 * RX), 0.5 + py / (2.18 * RY));
     }
   }
   const st = nu + 1;
@@ -2462,16 +2473,16 @@ function makeCatcherMitt(isRight) {
   const webPts = [];
   for (let i = 0; i <= 16; i++) {
     const th = thWeb - 0.36 + (i / 16) * 0.72;
-    const { r } = rimShape(th);
-    webPts.push(new THREE.Vector3(Math.cos(th) * r * 0.90, Math.sin(th) * r * 0.93, 0.025));
+    const p = mittXY(th, 0.90);
+    webPts.push(new THREE.Vector3(p.x, p.y, 0.025 + 0.014 * Math.pow(p.y / RY, 2) * 0.90));
   }
   const webArch = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(webPts), 14, 0.0085, 8, false), webMat);
   g.add(webArch);
   for (let i = 0; i < 4; i++) {
     const th = thWeb - 0.22 + (i / 3) * 0.44;
-    const { r } = rimShape(th);
-    const a = new THREE.Vector3(Math.cos(th) * r * 0.89, Math.sin(th) * r * 0.92, 0.026);
-    const b = new THREE.Vector3(Math.cos(th) * r * 0.62, Math.sin(th) * r * 0.64, 0.002);
+    const pa = mittXY(th, 0.89), pb = mittXY(th, 0.60);
+    const a = new THREE.Vector3(pa.x, pa.y, 0.026 + 0.014 * Math.pow(pa.y / RY, 2) * 0.89);
+    const b = new THREE.Vector3(pb.x, pb.y, 0.002 + 0.014 * Math.pow(pb.y / RY, 2) * 0.60);
     g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.LineCurve3(a, b), 2, 0.0026, 5, false), laceMat));
   }
 
@@ -2479,18 +2490,18 @@ function makeCatcherMitt(isRight) {
   const rimPts = [];
   for (let i = 0; i <= 32; i++) {
     const th = -0.35 + (i / 32) * (Math.PI + 0.70);
-    const { r, pad } = rimShape(th);
-    rimPts.push(new THREE.Vector3(Math.cos(th) * r * 0.97, Math.sin(th) * r * 1.00, 0.026 * pad + 0.006));
+    const p = mittXY(th, 0.97);
+    rimPts.push(new THREE.Vector3(p.x, p.y, 0.026 * p.pad + 0.006 + 0.014 * Math.pow(p.y / RY, 2) * 0.97));
   }
   g.add(new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(rimPts), 32, 0.0032, 6, false), laceMat));
 
   // Clean back-of-hand wrist cuff, heel strap & external index-finger hood (visible when turning wrist to frame)
-  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.056, 0.050, 0.068, 16, 1, false), backMat);
-  cuff.position.set(0, -R * 0.86, -0.026); cuff.scale.set(1.12, 1, 0.62); g.add(cuff);
-  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.088, 0.026, 0.014), webMat);
-  strap.position.set(0, -R * 0.68, -0.050); g.add(strap);
-  const hood = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.048, 4, 8), backMat);
-  hood.position.set((isRight ? 1 : -1) * 0.022, 0.036, -0.052); hood.rotation.set(0.18, 0, (isRight ? -1 : 1) * 0.12); g.add(hood);
+  const cuff = new THREE.Mesh(new THREE.CylinderGeometry(0.054, 0.048, 0.068, 16, 1, false), backMat);
+  cuff.position.set(0, -RY * 0.86, -0.026); cuff.scale.set(1.10, 1, 0.62); g.add(cuff);
+  const strap = new THREE.Mesh(new THREE.BoxGeometry(0.086, 0.026, 0.014), webMat);
+  strap.position.set(0, -RY * 0.68, -0.050); g.add(strap);
+  const hood = new THREE.Mesh(new THREE.CapsuleGeometry(0.018, 0.052, 4, 8), backMat);
+  hood.position.set(sgn * 0.022, 0.044, -0.052); hood.rotation.set(0.18, 0, -sgn * 0.12); g.add(hood);
 
   g.traverse((o) => { if (o.isMesh) o.renderOrder = 2; });
   return g;
