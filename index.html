@@ -315,13 +315,12 @@ const DEFAULTS = {
 };
 const LANE_KEYS = ['KEYHOLE', 'DIRT', 'GRASS', 'TURF', 'OFF'];
 const LANE_LABELS = { KEYHOLE: 'KEYHOLE', DIRT: 'ALL DIRT', GRASS: 'DARK GRASS', TURF: 'BULLPEN TURF', OFF: 'OFF' };
-const MODE_KEYS = ['CALL', 'FREE', 'BULLPEN', 'ATBAT'];
+const MODE_KEYS = ['CALL', 'PCALL', 'FREE', 'ATBAT'];
 const CALL_SIGMA = { MLB: 0.036, College: 0.046, HS: 0.058, U15: 0.068, U13: 0.078, U11: 0.090 };
-const NOD_DUR = 1.15;
+const NOD_DUR = 1.15, PCALL_DUR = 1.55;
 const BATTER_KEYS = ['OFF', 'R', 'L', 'MIX'];
 const BATTER_LABELS = { OFF: 'OFF', R: 'RIGHTY', L: 'LEFTY', MIX: 'MIX R / L' };
 const DELIVERY_KEYS = ['STRETCH', 'WINDUP', 'MIX'];
-const BULLPEN_LEN = 25;
 const SAVE_KEY = 'backstopMR.settings.v3';
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
@@ -2001,9 +2000,9 @@ buttons.push({ id: 'reset',    x: 40,  y: 210, w: 200, h: 84, label: 'STATS', ic
 buttons.push({ id: 'toggle',   x: 256, y: 210, w: 512, h: 84, label: '', hero: true, show: onPage('main') });
 buttons.push({ id: 'recenter', x: 784, y: 210, w: 200, h: 84, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
 rowBtns(306, 52, [
-  ['mode_CALL', 'PITCH CALL', setter('mode', 'CALL')],
+  ['mode_CALL', 'CATCHER CALLS', setter('mode', 'CALL')],
+  ['mode_PCALL', 'PITCHER CALLS', setter('mode', 'PCALL')],
   ['mode_FREE', 'FREE PLAY', setter('mode', 'FREE')],
-  ['mode_BULLPEN', '25-PITCH', setter('mode', 'BULLPEN')],
   ['mode_ATBAT', 'LIVE AB', setter('mode', 'ATBAT')],
 ]);
 rowBtns(368, 52, Object.keys(DISTANCES).map(k => ['dist_' + k, k === 'MLB' ? "MLB  60' 6\"" : "LITTLE LEAGUE  46'", setter('dist', k)]));
@@ -2141,7 +2140,6 @@ function drawMain() {
   ctx.textAlign = 'center'; ctx.fillStyle = T.text;
   let hero;
   if (game.mode === 'countdown') hero = 'GET READY  ' + Math.max(1, Math.ceil(game.cdT));
-  else if (S.mode === 'BULLPEN' && total) hero = ok + ' / ' + total + '  (OF ' + BULLPEN_LEN + ')';
   else if (total) hero = ok + ' / ' + total;
   else hero = 'PLAY BALL';
   fitFont(hero, 800, 72, 580, 'ui-monospace, Menlo, Consolas, monospace');
@@ -2150,8 +2148,8 @@ function drawMain() {
   const slotLbl = S.slot === 'MIX' ? 'MIX SLOTS' : ARM_SLOTS[S.slot].short;
   const subTxt = total
     ? (S.mode === 'ATBAT' ? 'COUNT ' + stats.balls + '-' + stats.strikes + '  ·  ' + stats.k + ' K  ·  ' + stats.bb + ' BB'
-      : S.mode === 'BULLPEN' ? '25-PITCH BULLPEN  ·  ' + Math.max(0, BULLPEN_LEN - total) + ' LEFT'
-      : S.mode === 'CALL' ? (stats.calledN ? 'PITCH CALLING  ·  ' + stats.hitSpot + ' / ' + stats.calledN + ' ON TARGET' : 'PITCH CALLING  ·  TAP PITCH & ZONE ON CALL PAD')
+      : S.mode === 'CALL' ? (stats.calledN ? 'CATCHER CALLS  ·  ' + stats.hitSpot + ' / ' + stats.calledN + ' ON TARGET' : 'CATCHER CALLS  ·  TAP PITCH & ZONE ON CALL PAD')
+      : S.mode === 'PCALL' ? (stats.calledN ? 'PITCHER CALLS  ·  ' + stats.hitSpot + ' / ' + stats.calledN + ' ON TARGET' : 'PITCHER CALLS  ·  PITCHER ANNOUNCES EACH SPOT')
       : 'CAUGHT  (CLEAN + PICKS)')
     : LEVELS[S.level].label.toUpperCase() + '  ·  ' + (S.dist === 'MLB' ? "60' 6\"" : "46'") + '  ·  ' + ({ R: 'RIGHTY', L: 'LEFTY', MIX: 'RIGHTY + LEFTY' })[S.hand] + '  ·  ' + slotLbl;
   ctx.fillText(subTxt, 512, 154);
@@ -2192,7 +2190,7 @@ function drawMain() {
 
   // footer tip
   ctx.textAlign = 'right'; ctx.fillStyle = T.dim; ctx.font = '500 16px system-ui, sans-serif';
-  ctx.fillText(S.mode === 'CALL' ? 'Pick pitch type + zone on the PitchCom pad in front of you' : S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 848);
+  ctx.fillText(S.mode === 'CALL' ? 'Pick pitch type + zone on the PitchCom pad in front of you' : S.mode === 'PCALL' ? 'Pitcher calls each pitch & target spot before throwing' : S.pace === 'DEMAND' ? 'Trigger or pinch away from the menu for the next pitch' : 'Any face button (A / B / X / Y) = START / PAUSE', 984, 848);
   ctx.fillText('Grab the panel background to move it', 984, 870);
 }
 
@@ -2224,7 +2222,7 @@ function drawPage() {
     ctx.fillText(n + ' of 9 selected  ·  each pitch is picked at random  ·  movement shown for a right-hander at MLB level', 512, 764);
   } else if (ui.page === 'summary') {
     const total = totalPitches(), ok = stats.caught + stats.blocked;
-    title(S.mode === 'BULLPEN' && total >= BULLPEN_LEN ? 'BULLPEN COMPLETE!' : 'SESSION SUMMARY');
+    title('SESSION SUMMARY');
     ctx.fillStyle = T.text; ctx.font = '800 96px ui-monospace, Menlo, Consolas, monospace'; ctx.fillText(ok + ' / ' + total, 512, 168);
     ctx.fillStyle = T.gold; ctx.font = '800 28px system-ui, sans-serif';
     const qTxt = stats.quietN ? '  ·  QUIET HANDS ' + Math.round(stats.quietSum / stats.quietN) + '%' : '';
@@ -2954,7 +2952,7 @@ function endDrag(o) {
 }
 
 /* ============================== GAME FLOW ============================== */
-const game = { mode: 'idle', cdT: 0, cdNum: 0, phase: 'wait', windupStart: 0, nodStart: 0, nextAt: 0, pitch: null, launched: false, ball: null, demand: false, recenterIn: 0, now: 0 };
+const game = { mode: 'idle', cdT: 0, cdNum: 0, phase: 'wait', windupStart: 0, nodStart: 0, nodDur: NOD_DUR, nextAt: 0, pitch: null, launched: false, ball: null, demand: false, recenterIn: 0, now: 0 };
 
 function gauss() { let u = 0, v = 0; while (!u) u = Math.random(); while (!v) v = Math.random(); return Math.sqrt(-2 * Math.log(u)) * Math.cos(2 * Math.PI * v); }
 function pickCalledTarget(callSpec, key, L) {
@@ -3042,8 +3040,47 @@ function submitPitchCall(btn) {
   rig.handBall.visible = true;
   callPanel.visible = false; callUI.hovered = null; callUI.pressId = null;
   showCallTarget(tx, ty, callSpec.cellW, callSpec.cellH, isDirt);
-  game.phase = 'nod'; game.nodStart = game.now; game.launched = false; game.planted = false;
+  game.phase = 'nod'; game.nodStart = game.now; game.nodDur = NOD_DUR; game.launched = false; game.planted = false;
   drawHud(`${PITCHES[key].short}  ·  ${btn.label}`, 'GET SET…', '#e8b949');
+}
+function startPitcherCall(now) {
+  const keys = Object.keys(PITCHES).filter(k => S.pitches[k]);
+  if (!keys.length) keys.push('FF');
+  const key = keys[Math.floor(Math.random() * keys.length)];
+  const L = LEVELS[S.level], r = Math.random;
+  const breaking = ['CU', 'SL', 'ST', 'FS', 'CH', 'KN'].includes(key);
+  const dirtP = S.loc === 'BLOCK' ? 0.60 : S.loc === 'MIXED' ? (breaking ? 0.18 : 0.0) : 0;
+  const isDirt = r() < dirtP;
+  let row = 1, col = 1;
+  if (!isDirt) {
+    if (S.loc === 'BLOCK') {
+      row = r() < 0.78 ? 2 : 1;
+      col = Math.floor(r() * 3);
+    } else if (breaking || key === 'SI') {
+      // Breaking balls, off-speed and sinkers target the lower two-thirds & corners more often
+      row = r() < 0.62 ? 2 : r() < 0.90 ? 1 : 0;
+      col = r() < 0.74 ? (r() < 0.5 ? 0 : 2) : 1;
+    } else {
+      // Fastballs / cutters work all 9 squares with realistic edge/high-low preference
+      row = r() < 0.40 ? 2 : r() < 0.76 ? 0 : 1;
+      col = r() < 0.76 ? (r() < 0.5 ? 0 : 2) : 1;
+    }
+  }
+  const [zb, zt] = zoneBounds(L), hx = 8.5 * INCH, zh = zt - zb;
+  const cellW = (2 * hx) / 3, cellH = zh / 3;
+  const tx = isDirt ? 0 : (col - 1) * cellW;
+  const ty = isDirt ? Math.max(0.08, zb * 0.35) : zb + (2.5 - row) * cellH;
+  const label = isDirt ? 'IN THE DIRT' : zoneLabelFor(row, col);
+  const callSpec = { key, isDirt, tx, ty, cellW: isDirt ? 2 * hx : cellW, cellH: isDirt ? 0.12 : cellH, label, fromPitcher: true };
+  game.pitch = makePitch(callSpec);
+  placePitcher(S.level, S.dist, game.pitch.hand, game.pitch.slot);
+  applyPose(rig, game.pitch.delivery === 'WINDUP' ? POSE_WINDUP_START : POSE_SET, pitcherState);
+  rig.handBall.visible = true;
+  showCallTarget(tx, ty, callSpec.cellW, callSpec.cellH, isDirt);
+  game.phase = 'nod'; game.nodStart = now; game.nodDur = PCALL_DUR; game.launched = false; game.planted = false;
+  uiSound('call');
+  const slotTxt = ARM_SLOTS[game.pitch.slot] ? ARM_SLOTS[game.pitch.slot].short : '';
+  drawHud(`${PITCHES[key].short}  ·  ${label}`, `PITCHER CALLS  ·  ${game.pitch.hand}HP ${slotTxt}  ·  SET TARGET`, '#e8b949');
 }
 function idlePitcher() {
   const hand = S.hand === 'L' ? 'L' : 'R';
@@ -3201,14 +3238,6 @@ function resolve(result, o) {
   const sub = (umpTxt ? `${d.head} · ${d.sub}` : d.sub) + spotTag;
   lastHud = { line1: S.aidInfo ? head : (umpTxt || resTxt), line2: S.aidInfo ? sub : null, col };
   drawHud(lastHud.line1, lastHud.line2, col);
-
-  // 25-Pitch Bullpen auto-finish
-  if (S.mode === 'BULLPEN' && totalPitches() >= BULLPEN_LEN) {
-    game.mode = 'paused'; abortWindup();
-    ui.page = 'summary';
-    uiSound('complete');
-    drawHud('BULLPEN COMPLETE!', `${stats.caught + stats.blocked} / ${BULLPEN_LEN} CAUGHT`, '#ffd166');
-  }
   drawPanel();
 }
 
@@ -3273,7 +3302,6 @@ function toggleRun() {
   if (game.mode === 'running') { game.mode = 'paused'; abortWindup(); drawHud('PAUSED', null, '#fb923c'); }
   else if (game.mode === 'countdown') { game.mode = 'idle'; drawHud(null); }
   else {
-    if (S.mode === 'BULLPEN' && totalPitches() >= BULLPEN_LEN) { resetStats(); game.mode = 'idle'; }
     if (game.mode === 'idle' && S.countdown) { game.mode = 'countdown'; game.cdT = 3; game.cdNum = 0; }
     else {
       game.mode = 'running'; game.nextAt = now + 1.2; game.demand = false;
@@ -3376,16 +3404,23 @@ renderer.setAnimationLoop((time) => {
   }
 
   if (game.mode === 'running' && game.phase === 'wait' && ballDone() && S.mode !== 'CALL') {
-    if (S.pace === 'DEMAND') { if (game.demand) { game.demand = false; startWindup(now); } }
-    else if (now >= game.nextAt) startWindup(now);
+    const launchNext = () => (S.mode === 'PCALL' ? startPitcherCall(now) : startWindup(now));
+    if (S.pace === 'DEMAND') { if (game.demand) { game.demand = false; launchNext(); } }
+    else if (now >= game.nextAt) launchNext();
   }
   if (game.phase === 'nod') {
     const el = now - game.nodStart;
-    if (el >= 0.06 && el <= 0.34) headNodAngle = 0.36 * Math.sin(((el - 0.06) / 0.28) * Math.PI);
-    else if (el >= 0.38 && el <= 0.64) headNodAngle = 0.28 * Math.sin(((el - 0.38) / 0.26) * Math.PI);
-    else headNodAngle = 0;
+    if (game.pitch && game.pitch.call && game.pitch.call.fromPitcher) {
+      // Pitcher Calls: single confident nod as they announce their spot, then hold while catcher sets target
+      headNodAngle = (el >= 0.14 && el <= 0.44) ? 0.30 * Math.sin(((el - 0.14) / 0.30) * Math.PI) : 0;
+    } else {
+      // Catcher Calls: crisp double affirmative nod agreeing to the catcher's sign
+      if (el >= 0.06 && el <= 0.34) headNodAngle = 0.36 * Math.sin(((el - 0.06) / 0.28) * Math.PI);
+      else if (el >= 0.38 && el <= 0.64) headNodAngle = 0.28 * Math.sin(((el - 0.38) / 0.26) * Math.PI);
+      else headNodAngle = 0;
+    }
     applyIdleBreathing(now, game.pitch ? game.pitch.delivery : null);
-    if (el >= NOD_DUR) { headNodAngle = 0; startWindup(now, game.pitch); }
+    if (el >= game.nodDur) { headNodAngle = 0; startWindup(now, game.pitch); }
   } else if (game.phase === 'windup') {
     headNodAngle = 0;
     const tStart = game.pitch.delivery === 'WINDUP' ? T_WINDUP_START : 0.38;
