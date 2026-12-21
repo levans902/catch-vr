@@ -304,12 +304,12 @@ calibrate();
 
 /* ============================== SETTINGS & STATS ============================== */
 const DEFAULTS = {
-  dist: 'MLB', level: 'HS', hand: 'R', slot: 'TQ', mode: 'FREE',
+  dist: 'MLB', level: 'MLB', hand: 'R', slot: 'TQ', mode: 'FREE',
   pitches: { FF: true, SI: true, FC: false, SL: true, ST: false, CU: true, CH: true, FS: false, KN: false },
   loc: 'MIXED', pace: 'AUTO8', mitt: 'L', catchSize: 'M',
-  showMitt: false, fieldLane: 'KEYHOLE', battersEye: true, zoneOff: 0,
-  batter: 'OFF', delivery: 'STRETCH',
-  aidZone: false, aidCatch: false, aidInfo: true, aidDot: true, aidQuiet: true, aidTrail: false,
+  showMitt: true, fieldLane: 'KEYHOLE', battersEye: true, zoneOff: 0,
+  batter: 'R', delivery: 'STRETCH',
+  aidZone: true, aidInfo: true, aidDot: true, aidQuiet: true, aidTrail: false,
   theme: 'dark', sound: true, haptics: true, fade: true, countdown: true,
   panel: null,                       // where you dragged the menu (plate coordinates), or null = default spot
 };
@@ -320,25 +320,28 @@ const BATTER_KEYS = ['OFF', 'R', 'L', 'MIX'];
 const BATTER_LABELS = { OFF: 'OFF', R: 'RIGHTY', L: 'LEFTY', MIX: 'MIX R / L' };
 const DELIVERY_KEYS = ['STRETCH', 'WINDUP', 'MIX'];
 const BULLPEN_LEN = 25;
-const SAVE_KEY = 'backstopMR.settings';
+const SAVE_KEY = 'backstopMR.settings.v2';
 const S = JSON.parse(JSON.stringify(DEFAULTS));
 try {
   const saved = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
   if (saved && typeof saved === 'object') {
     for (const k of Object.keys(DEFAULTS)) if (k !== 'pitches' && saved[k] !== undefined) S[k] = saved[k];
     if (saved.pitches) for (const k of Object.keys(DEFAULTS.pitches)) if (typeof saved.pitches[k] === 'boolean') S.pitches[k] = saved.pitches[k];
-    if (!LEVELS[S.level]) S.level = DEFAULTS.level;
-    if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
-    if (S.slot !== 'MIX' && !ARM_SLOTS[S.slot]) S.slot = DEFAULTS.slot;
-    if (!MODE_KEYS.includes(S.mode)) S.mode = DEFAULTS.mode;
-    if (!LANE_KEYS.includes(S.fieldLane)) S.fieldLane = DEFAULTS.fieldLane;
-    if (!BATTER_KEYS.includes(S.batter)) S.batter = DEFAULTS.batter;
-    if (!DELIVERY_KEYS.includes(S.delivery)) S.delivery = DEFAULTS.delivery;
-    if (!Number.isFinite(S.zoneOff)) S.zoneOff = 0;
-    else S.zoneOff = Math.max(-8, Math.min(12, Math.round(S.zoneOff / 2) * 2));
-    if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
-    if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
+  } else {
+    const legacy = JSON.parse(localStorage.getItem('backstopMR.settings') || 'null');
+    if (legacy && legacy.panel) S.panel = legacy.panel;
   }
+  if (!LEVELS[S.level]) S.level = DEFAULTS.level;
+  if (!DISTANCES[S.dist]) S.dist = DEFAULTS.dist;
+  if (S.slot !== 'MIX' && !ARM_SLOTS[S.slot]) S.slot = DEFAULTS.slot;
+  if (!MODE_KEYS.includes(S.mode)) S.mode = DEFAULTS.mode;
+  if (!LANE_KEYS.includes(S.fieldLane)) S.fieldLane = DEFAULTS.fieldLane;
+  if (!BATTER_KEYS.includes(S.batter)) S.batter = DEFAULTS.batter;
+  if (!DELIVERY_KEYS.includes(S.delivery)) S.delivery = DEFAULTS.delivery;
+  if (!Number.isFinite(S.zoneOff)) S.zoneOff = 0;
+  else S.zoneOff = Math.max(-8, Math.min(12, Math.round(S.zoneOff / 2) * 2));
+  if (S.panel && ![S.panel.x, S.panel.y, S.panel.z].every(Number.isFinite)) S.panel = null;
+  if (!Object.keys(PITCHES).some(k => S.pitches[k])) S.pitches.FF = true;
 } catch (e) {}
 function saveSettings() { try { localStorage.setItem(SAVE_KEY, JSON.stringify(S)); } catch (e) {} }
 
@@ -1495,11 +1498,15 @@ function rrPath(c, x, y, w, h, r) {
   c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
 
-/* ---------- HUD above the pitcher (countdown, results, pitch info) ---------- */
+/* ---------- HUD in front of home plate (countdown, results, pitch info) ---------- */
 const hudCanvas = document.createElement('canvas'); hudCanvas.width = 1024; hudCanvas.height = 300;
 const hudCtx = hudCanvas.getContext('2d');
-const hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace;
-const hud = new THREE.Mesh(new THREE.PlaneGeometry(3.6, 3.6 * 300 / 1024), new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthWrite: false, toneMapped: false }));
+const hudTex = new THREE.CanvasTexture(hudCanvas); hudTex.colorSpace = THREE.SRGBColorSpace; hudTex.anisotropy = 4;
+const hud = new THREE.Mesh(new THREE.PlaneGeometry(1.35, 1.35 * 300 / 1024),
+  new THREE.MeshBasicMaterial({ map: hudTex, transparent: true, depthWrite: false, toneMapped: false }));
+hud.position.set(0, 1.98, -3.8);                  // ~12.5 ft in front of plate: crisp to read, cleanly above pitch sightline
+hud.rotation.x = 0.16;                            // gently angled down toward catcher's crouch
+hud.renderOrder = 15;
 field.add(hud);
 function drawHud(line1, line2, color, big) {
   const c = hudCtx;
@@ -1525,7 +1532,6 @@ function placePitcher(levelKey, distKey, hand, slotKey) {
   Object.assign(pitcherState, { levelKey, distKey, hand, slotKey: sk, s, strideScale });
   pitcher.scale.set(sx, s, s);
   pitcher.position.set(rubberX, 0, -D.rubber - s * RIG_METRICS.backFootZ);
-  hud.position.set(0, D.moundH + s * 1.92 + 0.72, -D.rubber - 0.5);
 }
 function rigReleasePoint(levelKey, distKey, hand, slotKey) {
   placePitcher(levelKey, distKey, hand, slotKey);
@@ -1734,6 +1740,11 @@ function placeBatter() {
   const boxX = (S.dist === 'LL' ? 0.78 : 0.88) * Math.max(0.84, s);
   batterGroup.position.set(isLeft ? boxX : -boxX, 0, -0.36);
 }
+const _ikS = new THREE.Vector3(0.22, 0.45, 0), _ikPole = new THREE.Vector3(0.32, 0.08, 0.36);
+const _ikT = new THREE.Vector3(), _ikD = new THREE.Vector3(), _ikU = new THREE.Vector3(), _ikV = new THREE.Vector3();
+const _ikE = new THREE.Vector3(), _ikD1 = new THREE.Vector3(), _ikD2 = new THREE.Vector3();
+const _ikBX = new THREE.Vector3(), _ikBY = new THREE.Vector3(), _ikBZ = new THREE.Vector3(), _ikM = new THREE.Matrix4();
+
 function updateBatter(now) {
   if (!batterGroup.visible) return;
   const J = batterRig.J;
@@ -1759,13 +1770,33 @@ function updateBatter(now) {
   J.spine.rotation.set(0.18 + 0.012 * br - 0.16 * bail, -0.08 - 0.16 * load + 0.10 * stride, 0.05 * load);
   // Head/helmet stays locked on the pitcher (+X_local = -Z_field)
   J.head.rotation.set(-0.08 + 0.06 * bail, 1.34 + 0.16 * load - 0.10 * stride, -0.06);
-  // Back (top) arm holds bat above back shoulder; front arm crosses cleanly to lower handle
-  J.shR.rotation.set(-0.92 - 0.12 * load, -0.35 + 0.12 * wag, -0.78 - 0.14 * load);
-  J.elR.rotation.set(-1.72, 0, 0);
-  J.shL.rotation.set(-1.12 - 0.08 * load, 0.45, -0.62 - 0.10 * load);
-  J.elL.rotation.set(-1.26, 0, 0);
-  // Bat rests upright & slightly back over back shoulder with calm rhythmic waggle
-  J.batPivot.rotation.set(-0.55 - 0.14 * load + 0.07 * wag, 0.15, 0.62 + 0.06 * wag + 0.18 * bail);
+  // Top (back) arm holds bat cleanly in front of back shoulder; bat angles ~55 deg over back shoulder
+  J.shR.rotation.set(-0.78 - 0.10 * load, 0.65 + 0.08 * wag, -0.68 - 0.12 * load);
+  J.elR.rotation.set(-1.82, 0, 0);
+  J.batPivot.rotation.set(1.05 - 0.10 * load + 0.06 * wag, 0.10, 0.78 + 0.05 * wag + 0.16 * bail);
+
+  // Exact 2-bone analytical IK locking the bottom (front) gloved hand onto the taped bat handle right below the top hand
+  J.spine.updateMatrixWorld(true);
+  _ikT.set(0, -0.072, 0);
+  J.batPivot.localToWorld(_ikT);
+  J.spine.worldToLocal(_ikT);
+  const L1 = 0.30, L2 = 0.27;
+  _ikD.subVectors(_ikT, _ikS);
+  const dist = THREE.MathUtils.clamp(_ikD.length(), 0.08, L1 + L2 - 0.003);
+  _ikU.copy(_ikD).normalize();
+  _ikV.subVectors(_ikPole, _ikS).addScaledVector(_ikU, -_ikU.dot(_ikV.subVectors(_ikPole, _ikS))).normalize();
+  const cosA = THREE.MathUtils.clamp((L1 * L1 + dist * dist - L2 * L2) / (2 * L1 * dist), -1, 1);
+  const sinA = Math.sqrt(Math.max(0, 1 - cosA * cosA));
+  _ikE.copy(_ikS).addScaledVector(_ikU, L1 * cosA).addScaledVector(_ikV, L1 * sinA);
+  _ikD1.subVectors(_ikE, _ikS).normalize();
+  _ikD2.subVectors(_ikT, _ikE).normalize();
+  _ikBY.copy(_ikD1).negate();                                        // shL local -Y points along upper arm S -> E
+  _ikBZ.copy(_ikD2).addScaledVector(_ikD1, -_ikD2.dot(_ikD1));       // shL local +Z points along elbow bend direction
+  if (_ikBZ.lengthSq() < 1e-6) _ikBZ.set(0, 0, 1); else _ikBZ.normalize();
+  _ikBX.crossVectors(_ikBY, _ikBZ).normalize();
+  J.shL.quaternion.setFromRotationMatrix(_ikM.makeBasis(_ikBX, _ikBY, _ikBZ));
+  J.elL.rotation.set(-Math.acos(THREE.MathUtils.clamp(_ikD1.dot(_ikD2), -1, 1)), 0, 0);
+
   // Athletic stance legs: wide base, soft knee bend, slight front-foot stride on pitch
   J.hipR.rotation.set(-0.22, 0, -0.26); J.knR.rotation.set(0.38, 0, 0); J.anR.rotation.set(-0.14, 0, 0);
   J.hipL.rotation.set(-0.22 - 0.24 * load + 0.06 * stride, 0, 0.28 + 0.16 * stride);
@@ -1876,9 +1907,9 @@ function drawUiIcon(kind, cx, cy, sz, col) {
   if (kind === 'gear') {
     ctx.beginPath(); ctx.arc(0, 0, 5.2, 0, Math.PI * 2); ctx.stroke();
     for (let i = 0; i < 8; i++) { const a = i * Math.PI / 4; ctx.beginPath(); ctx.moveTo(Math.cos(a) * 7.2, Math.sin(a) * 7.2); ctx.lineTo(Math.cos(a) * 10.2, Math.sin(a) * 10.2); ctx.stroke(); }
-  } else if (kind === 'reset') {
-    ctx.beginPath(); ctx.arc(0, 0, 8.5, -Math.PI * 0.75, Math.PI * 0.85); ctx.stroke();
-    ctx.beginPath(); ctx.moveTo(-7.5, -3); ctx.lineTo(-4.5, -8.5); ctx.lineTo(-0.5, -4); ctx.stroke();
+  } else if (kind === 'stats') {
+    ctx.beginPath(); ctx.moveTo(-8, 8); ctx.lineTo(-8, 1); ctx.moveTo(0, 8); ctx.lineTo(0, -7); ctx.moveTo(8, 8); ctx.lineTo(8, -2); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(-10.5, 8.5); ctx.lineTo(10.5, 8.5); ctx.stroke();
   } else if (kind === 'home') {
     ctx.beginPath(); ctx.moveTo(-9, 0); ctx.lineTo(0, -8.5); ctx.lineTo(9, 0); ctx.stroke();
     ctx.beginPath(); ctx.moveTo(-6.5, -1.5); ctx.lineTo(-6.5, 8.5); ctx.lineTo(6.5, 8.5); ctx.lineTo(6.5, -1.5); ctx.stroke();
@@ -1920,7 +1951,7 @@ const rowBtns = (y, h, items) => {               // items: [id, label, selFn]; s
 const setter = (k, v) => () => S[k] === v;
 // main page
 buttons.push({ id: 'opensettings', x: 806, y: 8, w: 190, h: 44, label: 'SETTINGS', icon: 'gear', show: onPage('main') });
-buttons.push({ id: 'reset',    x: 40,  y: 210, w: 200, h: 84, label: 'RESET', icon: 'reset', show: onPage('main') });
+buttons.push({ id: 'reset',    x: 40,  y: 210, w: 200, h: 84, label: 'STATS', icon: 'stats', show: onPage('main') });
 buttons.push({ id: 'toggle',   x: 256, y: 210, w: 512, h: 84, label: '', hero: true, show: onPage('main') });
 buttons.push({ id: 'recenter', x: 784, y: 210, w: 200, h: 84, label: 'RECENTER', icon: 'recenter', show: onPage('main') });
 rowBtns(306, 52, [['mode_FREE', 'FREE PLAY', setter('mode', 'FREE')], ['mode_BULLPEN', '25-PITCH BULLPEN', setter('mode', 'BULLPEN')], ['mode_ATBAT', 'LIVE AT-BATS', setter('mode', 'ATBAT')]]);
@@ -1956,8 +1987,7 @@ const SETROWS_TRAIN = [
   { id: 'set_zoff',     title: 'ZONE HEIGHT',  sub: 'shift strike zone & pitch targets up or down',          stepper: true },
   { id: 'set_dot',      title: 'PLATE DOT',    sub: 'flash glowing spot where each pitch crosses the plate', val: onoff('aidDot'), act: flip('aidDot') },
   { id: 'set_quiet',    title: 'QUIET HANDS',  sub: 'receiving / framing stick feedback after catches',      val: onoff('aidQuiet'), act: flip('aidQuiet') },
-  { id: 'set_czone',    title: 'CATCH ZONE',   sub: 'show your catch area as a faint sphere',                val: onoff('aidCatch'), act: flip('aidCatch') },
-  { id: 'set_info',     title: 'PITCH INFO',   sub: 'speed, slot and break above the pitcher',               val: onoff('aidInfo'), act: flip('aidInfo') },
+  { id: 'set_info',     title: 'PITCH INFO',   sub: 'speed, slot and break banner after each pitch',         val: onoff('aidInfo'), act: flip('aidInfo') },
 ];
 const SETROWS_VISUAL = [
   { id: 'set_batter',    title: 'BATTER IN BOX',      sub: 'realistic non-swinging batter standing in the box',  val: () => BATTER_LABELS[S.batter], act: () => { cycle('batter', BATTER_KEYS)(); pickBatterSide(); } },
@@ -1969,7 +1999,7 @@ const SETROWS_VISUAL = [
   { id: 'set_sound',     title: 'SOUND',              sub: 'mitt pop, umpire calls, pitch & menu sounds',        val: onoff('sound'), act: flip('sound') },
   { id: 'set_haptics',   title: 'CONTROLLER HAPTICS', sub: 'a buzz on catches and when you point at a button',   val: onoff('haptics'), act: flip('haptics') },
   { id: 'set_fade',      title: 'MENU AUTO-FADE',     sub: 'dims the menu while you catch',                      val: onoff('fade'), act: flip('fade') },
-  { id: 'set_countdown', title: 'START COUNTDOWN',    sub: '3, 2, 1 above the pitcher before you start',         val: onoff('countdown'), act: flip('countdown') },
+  { id: 'set_countdown', title: 'START COUNTDOWN',    sub: '3, 2, 1 banner before you start',                    val: onoff('countdown'), act: flip('countdown') },
 ];
 const ALL_SETROWS = SETROWS_TRAIN.concat(SETROWS_VISUAL);
 SETROWS_TRAIN.forEach((r, i) => {
@@ -2480,17 +2510,15 @@ const inputs = [0, 1].map((i) => {
   ret.add(new THREE.Mesh(reticleGeo, new THREE.MeshBasicMaterial({ color: 0xef5350, transparent: true, opacity: 0.95, depthTest: false })));
   ret.add(new THREE.Mesh(reticleCoreGeo, new THREE.MeshBasicMaterial({ color: 0xf7f3ea, depthTest: false })));
   ret.renderOrder = 30; ret.visible = false; scene.add(ret);
-  const ring = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 10), new THREE.MeshBasicMaterial({ color: 0x7fd1ff, wireframe: true, transparent: true, opacity: 0.35 }));
-  ring.visible = false; field.add(ring);
   const mittGroup = new THREE.Group();
   const mittL = makeCatcherMitt(false), mittR = makeCatcherMitt(true);
   mittR.visible = false;
   mittGroup.add(mittL, mittR);
   mittGroup.visible = false;
   field.add(mittGroup);
-  const o = { i, ctrl, grip, hand, ray, ret, ring, mittGroup, mittL, mittR, pop: 0, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false, dragEnd: -1e9 };
+  const o = { i, ctrl, grip, hand, ray, ret, mittGroup, mittL, mittR, pop: 0, source: null, prev: new THREE.Vector3(), cur: new THREE.Vector3(), valid: false, prevValid: false, btn: false, dragEnd: -1e9 };
   ctrl.addEventListener('connected', (e) => { o.source = e.data; });
-  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; ring.visible = false; mittGroup.visible = false; ray.visible = false; ret.visible = false; });
+  ctrl.addEventListener('disconnected', () => { o.source = null; o.valid = false; mittGroup.visible = false; ray.visible = false; ret.visible = false; });
   ctrl.addEventListener('selectstart', () => {
     if (drag.o) return;
     const h = pickXR(o);
@@ -2563,9 +2591,6 @@ function updateCatchPoint(o, dt) {
   if (o.valid) field.worldToLocal(o.cur);
   if (!o.prevValid) o.prev.copy(o.cur);
   const allowed = o.valid && mittAllowed(o);
-  const showRing = allowed && S.aidCatch;
-  o.ring.visible = showRing;
-  if (showRing) { o.ring.position.copy(o.cur); o.ring.scale.setScalar(CATCH_R[S.catchSize]); }
   const showMitt = allowed && S.showMitt && renderer.xr.isPresenting;
   o.mittGroup.visible = showMitt;
   if (o.pop > 0) o.pop = Math.max(0, o.pop - dt * 4.8);
@@ -2920,10 +2945,9 @@ function toggleRun() {
     }
   }
 }
-function endSession() {                           // RESET: show the summary if any pitches were thrown
+function endSession() {                           // STATS: open session stats & strike-zone chart
   if (game.mode === 'running' || game.mode === 'countdown') { game.mode = 'paused'; abortWindup(); }
-  if (totalPitches() > 0) ui.page = 'summary';
-  else { game.mode = 'idle'; drawHud(null); }
+  ui.page = 'summary';
 }
 
 /* ============================== PLACEMENT ============================== */
